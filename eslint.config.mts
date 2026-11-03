@@ -34,6 +34,7 @@ export default defineConfig(
 		'node_modules',
 		'dist',
 		'esbuild.config.mjs',
+		'esbuild.cli.mjs',
 		'stylelint.config.mjs',
 		'version-bump.mjs',
 		'versions.json',
@@ -126,5 +127,16 @@ export default defineConfig(
 		// Auto-fixing these breaks both the unit tests and tsc's timer typing.
 		files: ['src/index.ts'],
 		rules: { 'obsidianmd/prefer-window-timers': 'off' },
+	},
+	{
+		// The agent CLI is a Node script bundled on its own (esbuild.cli.mjs),
+		// never loaded by Obsidian, so Node's modules are what it is for, and it
+		// reads a vault's settings from disk where no `Vault#configDir` exists.
+		files: ['src/agent/**/*.ts'],
+		languageOptions: { globals: { ...globals.node } },
+		rules: {
+			'obsidianmd/no-nodejs-modules': 'off',
+			'obsidianmd/hardcoded-config-path': 'off',
+		},
 	},
 );
