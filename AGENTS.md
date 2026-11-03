@@ -10,6 +10,31 @@
 
 Read `DESIGN.md` before adding or changing UI. Build from its components (`IconButton`, `AssocGroup`, …) and tokens instead of copying another view's CSS. `src/designSystem.test.ts` fails if a change adds hex colours, pixel font sizes or radii, pasted SVG icons or hand-made frameless buttons.
 
+## Writing Kairos files (for agents)
+
+This section is for an agent changing a user's Kairos data in a vault (a project's status, the backlog), not for one changing this plugin's code. **Use the CLI. Never edit these files by hand.**
+
+```bash
+npm run build:cli    # → dist/kairos-cli.cjs, self-contained; copy it anywhere
+node dist/kairos-cli.cjs check --vault <vault>
+node dist/kairos-cli.cjs status add --vault <vault> --project <name> --date YYYY-MM-DD --status inactive [--intensity 0-5] [--note <text>] [--why <text>]
+node dist/kairos-cli.cjs backlog add --vault <vault> --line "Text [Project] 📅 YYYY-MM-DD"
+node dist/kairos-cli.cjs backlog remove --vault <vault> --line "<the line exactly as it is>"
+```
+
+`--domain <name>` takes the place of `--project` for a domain. Writes take `--dry-run` and `--expect-sha256 <hash of the file as you read it>`. Output is one JSON object (`before` and `after` hold the whole file, for an undo); exit 0 is done, 1 is refused or check found problems, 2 is a malformed command. Run `check` first: it lists what the plugin itself flags (status entries it would normalise or can't read, unreadable frontmatter) as `problems`, and things it reads fine but would re-lay out or drop on its next edit as `warnings`. Folders come from the vault's `.obsidian/plugins/kairos/data.json`, or the plugin's defaults.
+
+The CLI goes through the plugin's own parser and serializer (`src/projectFile.ts`, `src/backlog.ts`; the rules are in `src/agent/agentWrites.ts`) and reads every write back through them. It refuses rather than guesses: a record on or before the latest one (history is only added to), one identical to the latest, a file whose rewrite would change anything but its layout (a key Kairos doesn't write, a flat `date: status` entry, the body), a backlog line not in the form Kairos writes or tagged with a name no project or domain has, or a removal that matches zero lines or more than one. When a change is uncertain, don't make it, and don't work around a refusal by editing the file.
+
+The shapes, for reading:
+
+- A project file (`<projectsFolder>/<Name>.md`, the filename is the name) has frontmatter `tags: [kairos/project]`, `id`, `aliases`, `description`, `domain_id` (a domain's `id`, or null), optional `rollup: true`, and `status`, a map from `YYYY-MM-DD` to `{status, intensity?, note?, why?}`. `status` is `active`, `inactive` or `archived`. The body is the user's own notes. A domain file is the same with `tags: [kairos/domain]`, `order` and `color` instead of `domain_id` and `rollup`, and is never `archived`.
+- The backlog is one flat list, one entry per line: `- text [Project] 📅 YYYY-MM-DD`, or `[D:Domain]`, both trailing parts optional, no checkbox. A tag matches a name or an alias.
+
+Which fields are the user's words: a status record's `note` (the intention for that stretch, shown as the Timeline bar's label), its `why` (what moved the project into this state), and a backlog entry's text. Write them only from what the user said, in their words. `intensity` is a level only the user sets; leave it out unless they gave one, since a missing intensity means no claim was made, not a default. `date` is the day the change took effect. `id`, `domain_id`, `tags` and `aliases` are Kairos's; never change them.
+
+The CLI doesn't create, rename or delete projects and domains, and doesn't write daily notes or the routines file. Those are done in Kairos by the user.
+
 ## Environment & tooling
 
 - Node.js: use current LTS (Node 18+ recommended).
