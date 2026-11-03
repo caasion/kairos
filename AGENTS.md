@@ -27,7 +27,7 @@ This section is for an agent changing a user's Kairos data in a vault (a project
 2. **Scheduling an entry is a move**, not a copy (spec §2.6, decision 32): the backlog line goes, and a task with the same text goes into the day's block. `schedule` does both in one step. The tag is dropped when the block already carries that association, since the task inherits it, and kept otherwise.
 3. **Status says how far it got:** `x` done, `/` still going, ` ` (open) planned and not started. Put a still-going task on the **most recent** day it was worked on, because carry only offers leftovers from the most recent earlier note (`carry.ts`). There is only ever one live copy of a task (open or still going): the CLI refuses a second one on any day two months back or two weeks ahead. To continue it on a later day, the person carries it forward in Kairos.
 4. **Only new work with no backlog entry gets a new task** (`task add`).
-5. **Don't touch blocks.** Making, moving or retiming a block is time accounting the person does on the timeline. Add tasks to blocks that already exist; if the right block isn't there, stop and say so.
+5. **Blocks are the time record.** The CLI adds tasks to blocks that already exist and doesn't make, move or retime blocks. When the right block isn't there, say so rather than writing one by hand.
 6. A project's **status** changes only when the person says it did: paused, dropped, back on, more or less time, a new intention (`status add`).
 
 ```bash
