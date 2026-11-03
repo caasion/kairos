@@ -12,7 +12,23 @@ Read `DESIGN.md` before adding or changing UI. Build from its components (`IconB
 
 ## Writing Kairos files (for agents)
 
-This section is for an agent changing a user's Kairos data in a vault (a project's status, the backlog), not for one changing this plugin's code. **Use the CLI. Never edit these files by hand.**
+This section is for an agent changing a user's Kairos data in a vault (a project's status, the backlog, the tasks in a day), not for one changing this plugin's code. **Use the CLI. Never edit these files by hand.**
+
+### Where things live
+
+- Projects and domains: one file each in the projects and domains folders. The frontmatter holds the status history; the body is the user's notes.
+- `Backlog.md`: intentions not yet given a day. Not tasks: no checkbox.
+- `Routines.md`: the repeating blocks Kairos lays into days. Kairos's to manage.
+- Each daily note's schedule section (the `scheduleHeading` setting, `## Schedule` by default): **blocks** are time (`- 10:00 - 10:45 Title [Assoc]`), and the **tasks** under them are what was done in that time (`\t- [x] Text`). Time belongs to blocks; tasks never carry minutes.
+
+### Work it the way a person does
+
+1. **Read the backlog first.** Before writing any task, match the work to an existing backlog entry. Most work was already written down there; inventing a new task beside it leaves two records of one intention.
+2. **Scheduling an entry is a move**, not a copy (spec §2.6, decision 32): the backlog line goes, and a task with the same text goes into the day's block. `schedule` does both in one step. The tag is dropped when the block already carries that association, since the task inherits it, and kept otherwise.
+3. **Status says how far it got:** `x` done, `/` still going, ` ` (open) planned and not started. Put a still-going task on the **most recent** day it was worked on, because carry only offers leftovers from the most recent earlier note (`carry.ts`). There is only ever one live copy of a task (open or still going): the CLI refuses a second one on any day two months back or two weeks ahead. To continue it on a later day, the person carries it forward in Kairos.
+4. **Only new work with no backlog entry gets a new task** (`task add`).
+5. **Don't touch blocks.** Making, moving or retiming a block is time accounting the person does on the timeline. Add tasks to blocks that already exist; if the right block isn't there, stop and say so.
+6. A project's **status** changes only when the person says it did: paused, dropped, back on, more or less time, a new intention (`status add`).
 
 ```bash
 npm run build:cli    # → dist/kairos-cli.cjs, self-contained; copy it anywhere
@@ -20,20 +36,25 @@ node dist/kairos-cli.cjs check --vault <vault>
 node dist/kairos-cli.cjs status add --vault <vault> --project <name> --date YYYY-MM-DD --status inactive [--intensity 0-5] [--note <text>] [--why <text>]
 node dist/kairos-cli.cjs backlog add --vault <vault> --line "Text [Project] 📅 YYYY-MM-DD"
 node dist/kairos-cli.cjs backlog remove --vault <vault> --line "<the line exactly as it is>"
+node dist/kairos-cli.cjs schedule --vault <vault> --line "<backlog line exactly>" --date YYYY-MM-DD --block HH:MM --status done|going|open
+node dist/kairos-cli.cjs task add --vault <vault> --date YYYY-MM-DD --block HH:MM --line "Text [Project]" --status done|going|open
 ```
 
-`--domain <name>` takes the place of `--project` for a domain. Writes take `--dry-run` and `--expect-sha256 <hash of the file as you read it>`. Output is one JSON object (`before` and `after` hold the whole file, for an undo); exit 0 is done, 1 is refused or check found problems, 2 is a malformed command. Run `check` first: it lists what the plugin itself flags (status entries it would normalise or can't read, unreadable frontmatter) as `problems`, and things it reads fine but would re-lay out or drop on its next edit as `warnings`. Folders come from the vault's `.obsidian/plugins/kairos/data.json`, or the plugin's defaults.
+`--block` is the block's start time, or `Unscheduled`. The day's note must already exist (Kairos makes notes from the user's template); its path comes from the Daily Notes settings in `.obsidian/daily-notes.json`.
 
-The CLI goes through the plugin's own parser and serializer (`src/projectFile.ts`, `src/backlog.ts`; the rules are in `src/agent/agentWrites.ts`) and reads every write back through them. It refuses rather than guesses: a record on or before the latest one (history is only added to), one identical to the latest, a file whose rewrite would change anything but its layout (a key Kairos doesn't write, a flat `date: status` entry, the body), a backlog line not in the form Kairos writes or tagged with a name no project or domain has, or a removal that matches zero lines or more than one. When a change is uncertain, don't make it, and don't work around a refusal by editing the file.
+`--domain <name>` takes the place of `--project` for a domain. Writes take `--dry-run`, and those that touch one file take `--expect-sha256 <hash of the file as you read it>`; `schedule` writes its two files together or not at all. Output is one JSON object (`before` and `after` hold the whole file, for an undo); exit 0 is done, 1 is refused or check found problems, 2 is a malformed command. Run `check` first: it lists what the plugin itself flags (status entries it would normalise or can't read, unreadable frontmatter) as `problems`, and things it reads fine but would re-lay out or drop on its next edit as `warnings`. Folders come from the vault's `.obsidian/plugins/kairos/data.json`, or the plugin's defaults.
+
+The CLI goes through the plugin's own parser and serializer (`src/projectFile.ts`, `src/backlog.ts`; the rules are in `src/agent/agentWrites.ts`) and reads every write back through them. It refuses rather than guesses: a record on or before the latest one (history is only added to), one identical to the latest, a file whose rewrite would change anything but its layout (a key Kairos doesn't write, a flat `date: status` entry, the body), a backlog line not in the form Kairos writes or tagged with a name no project or domain has, a removal that matches zero lines or more than one, a block that isn't there, a task the day already has, a second live copy, or a schedule section with prose in it (Kairos's section write keeps only list items). When a change is uncertain, don't make it, and don't work around a refusal by editing the file.
 
 The shapes, for reading:
 
 - A project file (`<projectsFolder>/<Name>.md`, the filename is the name) has frontmatter `tags: [kairos/project]`, `id`, `aliases`, `description`, `domain_id` (a domain's `id`, or null), optional `rollup: true`, and `status`, a map from `YYYY-MM-DD` to `{status, intensity?, note?, why?}`. `status` is `active`, `inactive` or `archived`. The body is the user's own notes. A domain file is the same with `tags: [kairos/domain]`, `order` and `color` instead of `domain_id` and `rollup`, and is never `archived`.
 - The backlog is one flat list, one entry per line: `- text [Project] 📅 YYYY-MM-DD`, or `[D:Domain]`, both trailing parts optional, no checkbox. A tag matches a name or an alias.
+- A day task is `\t- [s] text [Assoc] (note)` under its block, tag and note optional. A trailing `(…)` is the task's note, not its text, so a backlog entry "Fix it (#74)" becomes the task "Fix it" with the note "#74", as when Kairos moves it.
 
-Which fields are the user's words: a status record's `note` (the intention for that stretch, shown as the Timeline bar's label), its `why` (what moved the project into this state), and a backlog entry's text. Write them only from what the user said, in their words. `intensity` is a level only the user sets; leave it out unless they gave one, since a missing intensity means no claim was made, not a default. `date` is the day the change took effect. `id`, `domain_id`, `tags` and `aliases` are Kairos's; never change them.
+Which fields are the user's words: a status record's `note` (the intention for that stretch, shown as the Timeline bar's label), its `why` (what moved the project into this state), a backlog entry's text, and a new task's text. Write them only from what the user said, in their words. `intensity` is a level only the user sets; leave it out unless they gave one, since a missing intensity means no claim was made, not a default. `date` is the day the change took effect. `id`, `domain_id`, `tags` and `aliases` are Kairos's; never change them.
 
-The CLI doesn't create, rename or delete projects and domains, and doesn't write daily notes or the routines file. Those are done in Kairos by the user.
+The CLI doesn't create, rename or delete projects and domains, make or change blocks, change a task already in a day, create daily notes, or write the routines file. Those are done in Kairos by the user.
 
 ## Environment & tooling
 

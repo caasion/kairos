@@ -111,3 +111,46 @@ describe("kairos-cli", () => {
 		expect(bad.out.problems).toEqual([expect.objectContaining({ path: `${K}/Projects/Flat.md`, kind: "status-bare-string" })]);
 	});
 });
+
+describe("kairos-cli on daily notes", () => {
+	const NOTE = (day: string) => `Daily/${day}.md`;
+	const DAY = "## 📆 Schedule\n\n- 10:00 - 11:00 Work [Alpha]\n\t- [x] Earlier thing\n";
+
+	beforeEach(() => {
+		put(".obsidian/daily-notes.json", JSON.stringify({ folder: "Daily", format: "YYYY-MM-DD ddd" }));
+		const data = JSON.parse(get(".obsidian/plugins/kairos/data.json")) as Record<string, unknown>;
+		put(".obsidian/plugins/kairos/data.json", JSON.stringify({ ...data, scheduleHeading: "## 📆 Schedule" }));
+		put(NOTE("2026-11-03 Tue"), DAY);
+	});
+
+	it("schedules a backlog line into a block, writing both files", () => {
+		const r = run(["schedule", "--vault", vault, "--line", "Old line [Alpha]", "--date", "2026-11-03", "--block", "10:00", "--status", "going"]);
+		expect(r.code).toBe(0);
+		expect(r.out.files).toHaveLength(2);
+		// Kairos's own section write drops the final newline when the schedule ends the note.
+		expect(get(NOTE("2026-11-03 Tue"))).toBe(DAY + "\t- [/] Old line");
+		expect(get(`${K}/Backlog.md`)).toBe("");
+	});
+
+	it("adds a done task", () => {
+		const r = run(["task", "add", "--vault", vault, "--date", "2026-11-03", "--block", "10:00", "--line", "New thing [Alpha]", "--status", "done"]);
+		expect(r.code).toBe(0);
+		expect(get(NOTE("2026-11-03 Tue"))).toBe(DAY + "\t- [x] New thing");
+	});
+
+	it("refuses a day with no note, and leaves the backlog alone", () => {
+		const r = run(["schedule", "--vault", vault, "--line", "Old line [Alpha]", "--date", "2026-11-04", "--block", "10:00", "--status", "x"]);
+		expect(r.code).toBe(1);
+		expect(r.out.refused).toMatch(/no daily note for 2026-11-04 at Daily\/2026-11-04 Wed.md/);
+		expect(get(`${K}/Backlog.md`)).toBe("- Old line [Alpha]\n");
+	});
+
+	it("refuses a second live copy on another day", () => {
+		put(NOTE("2026-11-01 Sun"), "## 📆 Schedule\n\n- 09:00 - 10:00 Work [Alpha]\n\t- [/] Old line\n");
+		const r = run(["schedule", "--vault", vault, "--line", "Old line [Alpha]", "--date", "2026-11-03", "--block", "10:00", "--status", "going"]);
+		expect(r.code).toBe(1);
+		expect(r.out.refused).toMatch(/still open on 2026-11-01/);
+		expect(get(NOTE("2026-11-03 Tue"))).toBe(DAY);
+		expect(get(`${K}/Backlog.md`)).toBe("- Old line [Alpha]\n");
+	});
+});

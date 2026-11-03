@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
 	Refusal,
 	addBacklogLine,
+	addDayTask,
+	formatDailyName,
+	scheduleBacklogLine,
 	addStatus,
 	checkBacklogFile,
 	checkEntityFile,
@@ -200,5 +203,90 @@ describe("check", () => {
 		const text = "Heading\n- [ ] Boxed [Alpha]\n- Lost [Gamma]\n" + BACKLOG;
 		const kinds = checkBacklogFile(text, B, known()).map((f) => `${f.line}:${f.kind}`);
 		expect(kinds).toEqual(["2:backlog-reformat", "3:backlog-unknown-tag", "1:backlog-not-a-list-item"]);
+	});
+});
+
+const D = "Daily/2026-11-03 Tue.md";
+const H = "## Schedule";
+const DAY = `# Tue
+
+## Schedule
+
+- 10:00 - 10:45 Kairos work [Alpha]
+	- [x] Fix the drag
+- 11:00 - 12:00 Errands [D:Life]
+
+## Logs
+
+Wrote things.
+`;
+const nowhere = () => [];
+
+describe("addDayTask", () => {
+	it("drops a tag the block already carries, and touches nothing outside the section", () => {
+		const c = addDayTask(DAY, D, H, { line: "Try the tour [Alpha]", block: "10:00", status: "/" }, known(), nowhere);
+		expect(c.after).toBe(DAY.replace("\t- [x] Fix the drag\n", "\t- [x] Fix the drag\n\t- [/] Try the tour\n"));
+		expect(c.summary).toBe("10:00 Kairos work: [/] Try the tour");
+	});
+
+	it("keeps a tag that differs from the block's", () => {
+		const c = addDayTask(DAY, D, H, { line: "Call the clinic [D:Life]", block: "10:00", status: "x" }, known(), nowhere);
+		expect(c.after).toContain("\t- [x] Fix the drag\n\t- [x] Call the clinic [D:Life]\n");
+	});
+
+	it("adds an Unscheduled block when the day has none", () => {
+		const c = addDayTask(DAY, D, H, { line: "Loose end", block: "Unscheduled", status: " " }, known(), nowhere);
+		expect(c.after).toContain("- 11:00 - 12:00 Errands [D:Life]\n- Unscheduled\n\t- [ ] Loose end\n\n## Logs");
+	});
+
+	it.each([
+		["a block that isn't there", { line: "X [Alpha]", block: "09:00", status: "x" }, /0 blocks start at 09:00/],
+		["a block that isn't a time", { line: "X [Alpha]", block: "morning", status: "x" }, /start time like 09:30/],
+		["a cancelled status", { line: "X [Alpha]", block: "10:00", status: "-" }, /status must be/],
+		["a checkbox in the text", { line: "[x] X [Alpha]", block: "10:00", status: "x" }, /without its checkbox/],
+		["a tag that names nothing", { line: "X [Beta]", block: "10:00", status: "x" }, /names no Kairos project/],
+		["a task the day already has", { line: "Fix the drag [Alpha]", block: "10:00", status: "/" }, /already has "Fix the drag"/],
+		["a form Kairos would write differently", { line: "X (note) [Alpha]", block: "10:00", status: "x" }, /would write this task as "X \[Alpha\] \(note\)"/],
+	])("refuses %s", (_label, req, message) => {
+		expect(refusal(() => addDayTask(DAY, D, H, req, known(), nowhere))).toMatch(message);
+	});
+
+	it("refuses a second live copy of a task open on another day", () => {
+		const open = (text: string, assoc: string) => (text === "Try the tour" && assoc === "project:Alpha" ? ["2026-11-01"] : []);
+		expect(refusal(() => addDayTask(DAY, D, H, { line: "Try the tour [Alpha]", block: "10:00", status: "/" }, known(), open))).toMatch(/still open on 2026-11-01/);
+	});
+
+	it("refuses when Kairos's write would drop prose in the section, or there is no section", () => {
+		const prose = DAY.replace("## Schedule\n\n", "## Schedule\n\nA thought I typed here.\n");
+		expect(refusal(() => addDayTask(prose, D, H, { line: "X [Alpha]", block: "10:00", status: "x" }, known(), nowhere))).toMatch(/isn't a list item/);
+		expect(refusal(() => addDayTask("# Tue\n", D, H, { line: "X [Alpha]", block: "Unscheduled", status: "x" }, known(), nowhere))).toMatch(/no "## Schedule" section/);
+	});
+});
+
+describe("scheduleBacklogLine", () => {
+	it("moves the entry: the line leaves the backlog and the task joins the block", () => {
+		const backlog = "- Fix the timeline (#74) [Alpha] 📅 2026-11-10\n- Other [Alpha]\n";
+		const [task, removal] = scheduleBacklogLine({ content: backlog, path: B }, { content: DAY, path: D, heading: H }, { line: "Fix the timeline (#74) [Alpha] 📅 2026-11-10", block: "10:00", status: "/" }, known(), nowhere);
+		expect(removal!.after).toBe("- Other [Alpha]\n");
+		expect(task!.after).toContain("\t- [x] Fix the drag\n\t- [/] Fix the timeline (#74)\n");
+	});
+
+	it("changes neither file when the line isn't in the backlog", () => {
+		expect(refusal(() => scheduleBacklogLine({ content: BACKLOG, path: B }, { content: DAY, path: D, heading: H }, { line: "Missing [Alpha]", block: "10:00", status: "x" }, known(), nowhere))).toMatch(/0 backlog lines/);
+	});
+});
+
+describe("formatDailyName", () => {
+	it.each([
+		["YYYY-MM-DD ddd", "2026-11-03 Tue"],
+		["YYYY-MM-DD", "2026-11-03"],
+		["YYYY/MMMM/D dddd", "2026/November/3 Tuesday"],
+		["[Day] DD.MM.YY", "Day 03.11.26"],
+	])("writes %s", (format, name) => {
+		expect(formatDailyName("2026-11-03", format)).toBe(name);
+	});
+
+	it("refuses a token it doesn't know rather than guess", () => {
+		expect(refusal(() => formatDailyName("2026-11-03", "gggg-[W]ww"))).toMatch(/uses g/);
 	});
 });

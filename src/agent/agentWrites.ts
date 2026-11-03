@@ -19,7 +19,7 @@
 // Pure and vault-free, like the modules it wraps: text in, text out. The Node
 // wrapper that reads and writes files is cli.ts.
 
-import type { BacklogEntry, Domain, LifecycleState, Project } from "../types";
+import type { Association, BacklogEntry, Block, Domain, LifecycleState, Project, TaskStatus } from "../types";
 import {
 	INTENSITY_MAX,
 	extractFrontmatter,
@@ -35,6 +35,10 @@ import {
 import { parse as parseYaml } from "yaml";
 import { parseBacklog, parseEntry, serializeEntry } from "../backlog";
 import { resolveAssociation } from "../association";
+import { parseSchedule, parseStartClock, stripMetadata } from "../parser";
+import { serialize, serializeTask } from "../serializer";
+import { sectionBounds, spliceSection } from "../section";
+import { addTaskToBlock, addTaskToUnscheduled } from "../writer";
 
 /** A change an agent asked for that Kairos won't make. The message says why. */
 export class Refusal extends Error {}
@@ -371,4 +375,214 @@ export function checkDomainLinks(known: Known): Finding[] {
 	return [...known.projects.values()]
 		.filter((p) => p.domain && !ids.has(p.domain))
 		.map((p) => ({ level: "warning" as const, path: p.source.path, kind: "unknown-domain-id", detail: `domain_id ${p.domain} names no domain` }));
+}
+
+// ─── daily notes ──────────────────────────────────────────────
+//
+// A day's `Schedule` section holds blocks (time) and the tasks under them (what
+// was done). Agents add tasks, never blocks or minutes, and never two live
+// copies of one task: an open or half-done task is the one copy until it is
+// finished or moved, which is what carry (carry.ts) relies on.
+
+/** The statuses an agent writes: open, half-done (still going), done. */
+const AGENT_STATUSES: readonly TaskStatus[] = [" ", "/", "x"];
+
+function assocKey(a: Association | undefined): string {
+	return a ? `${a.kind}:${a.id}` : "";
+}
+
+function tagOf(a: Association): string {
+	return a.kind === "domain" ? `D:${a.id}` : a.id;
+}
+
+/** A task as the day sees it: its text and the association it counts toward. */
+export interface DayTask {
+	text: string;
+	assoc: string;
+	status: TaskStatus;
+	block: string;
+}
+
+function blockLabel(b: Block): string {
+	if (!b.time) return b.title;
+	const p = (n: number) => String(n).padStart(2, "0");
+	const clock = (m: number) => `${p(Math.floor(m / 60))}:${p(m % 60)}`;
+	return `${clock(b.time.start)} ${b.title}`;
+}
+
+/** Every task in a day's Schedule section, with its effective association. */
+export function dayTasks(content: string, path: string, heading: string): DayTask[] {
+	return parseSchedule(content, path, heading).flatMap((b) =>
+		b.tasks.map((t) => ({ text: t.text, assoc: assocKey(t.assoc ?? b.assoc), status: t.status, block: blockLabel(b) })),
+	);
+}
+
+/** The parts of a day a write owns; line numbers are re-derived on the next read. */
+function dayShape(blocks: Block[]): unknown {
+	return blocks.map((b) => ({
+		title: b.title,
+		assoc: b.assoc,
+		metadata: b.metadata,
+		scheduled: b.scheduled,
+		time: b.time,
+		notes: b.notes,
+		tasks: b.tasks.map((t) => ({ text: t.text, status: t.status, assoc: t.assoc, metadata: t.metadata })),
+	}));
+}
+
+const LIST_LINE = /^[ \t]*[-*+]\s+/;
+
+/**
+ * Rewrite a day the way the plugin does (serialize the blocks, splice them over
+ * the section), refusing when that would lose anything: prose inside the
+ * section (the serializer only writes list items), or anything at all outside
+ * it. Layout inside the section may change, and the result says so.
+ */
+function writeDay(content: string, path: string, heading: string, blocks: Block[]): { after: string; reformatted: boolean } {
+	const lines = content.split(/\r?\n/);
+	const bounds = sectionBounds(lines, heading);
+	if (!bounds) refuse(`${path} has no "${heading}" section`);
+	const prose = lines.slice(bounds.headingLine + 1, bounds.end).find((l) => l.trim() !== "" && !LIST_LINE.test(l));
+	if (prose !== undefined) refuse(`${path}'s schedule section has a line that isn't a list item (${JSON.stringify(prose.trim().slice(0, 60))}); Kairos's write would drop it`);
+
+	const untouched = spliceSection(content, serialize(parseSchedule(content, path, heading), heading), heading);
+	const outside = (text: string) => {
+		const ls = text.split(/\r?\n/);
+		const b = sectionBounds(ls, heading)!;
+		return canonical([ls.slice(0, b.headingLine), ls.slice(b.end)]);
+	};
+	if (canonical(dayShape(parseSchedule(untouched, path, heading))) !== canonical(dayShape(parseSchedule(content, path, heading))) || outside(untouched) !== outside(content)) {
+		refuse(`writing ${path} the way Kairos does would change more than this task; fix the note by hand first`);
+	}
+
+	const after = spliceSection(content, serialize(blocks, heading), heading);
+	if (canonical(dayShape(parseSchedule(after, path, heading))) !== canonical(dayShape(blocks)) || outside(after) !== outside(content)) {
+		refuse(`the written ${path} would not read back identically through Kairos's parser`);
+	}
+	return { after, reformatted: untouched !== content };
+}
+
+/** The block a request names: a start time ("09:30") or "Unscheduled". */
+function findBlock(blocks: Block[], spec: string, path: string): Block | "unscheduled" {
+	if (/^unscheduled$/i.test(spec.trim())) return "unscheduled";
+	const start = parseStartClock(spec);
+	if (start === undefined) refuse(`block must be a start time like 09:30, or Unscheduled, not ${JSON.stringify(spec)}`);
+	const hits = blocks.filter((b) => b.time?.start === start);
+	if (hits.length !== 1) refuse(`${hits.length} blocks start at ${spec} in ${path}`);
+	return hits[0]!;
+}
+
+export interface DayTaskRequest {
+	/** The task text, optionally ending in an `[Assoc]` tag, as it would be written. */
+	line: string;
+	block: string;
+	status: string;
+}
+
+/**
+ * Add one task to a block of a day. The tag is dropped when the block already
+ * carries that association (the task inherits it); otherwise it is written on
+ * the task. `elsewhere` lists live copies of the same task on other days, for
+ * the one-live-copy rule.
+ */
+export function addDayTask(
+	content: string,
+	path: string,
+	heading: string,
+	req: DayTaskRequest,
+	known: Known,
+	elsewhere: (text: string, assoc: string) => string[],
+): Change {
+	const status = req.status as TaskStatus;
+	if (!AGENT_STATUSES.includes(status)) refuse(`status must be " " (open), "/" (still going) or "x" (done), not ${JSON.stringify(req.status)}`);
+	if (/[\r\n]/.test(req.line)) refuse("a task must be one line");
+	const body = req.line.trim().replace(/^[-*+]\s+/, "");
+	if (/^\[.\]\s/.test(body)) refuse("pass the task without its checkbox; --status sets it");
+	const { title, assoc, metadata } = stripMetadata(body);
+	if (title === "") refuse("a task needs some text");
+	const asWritten = serializeTask({ source: { path, line: 0 }, text: title, status, ...(assoc ? { assoc } : {}), ...(metadata ? { metadata } : {}) }).slice(4);
+	if (asWritten !== body) refuse(`Kairos would write this task as ${JSON.stringify(asWritten)}; pass it in that form`);
+	if (assoc && !resolveAssociation(assoc, known.projects, known.domains).resolved) {
+		refuse(`[${tagOf(assoc)}] names no Kairos ${assoc.kind} (by name or alias)`);
+	}
+
+	const blocks = parseSchedule(content, path, heading);
+	const target = findBlock(blocks, req.block, path);
+	const owner = target === "unscheduled" ? undefined : target;
+	const inherited = owner?.assoc && assocKey(owner.assoc) === assocKey(assoc);
+	const effective = assocKey(assoc ?? owner?.assoc);
+
+	const same = dayTasks(content, path, heading).find((t) => t.text === title && t.assoc === effective);
+	if (same) refuse(`this day already has ${JSON.stringify(title)} (in ${same.block}, [${same.status}]); change that one instead`);
+	const other = elsewhere(title, effective);
+	if (other.length) refuse(`${JSON.stringify(title)} is still open on ${other.join(", ")}; finish or move that copy instead of adding a second`);
+
+	const writtenAssoc = inherited ? undefined : assoc;
+	const added = owner
+		? addTaskToBlock(blocks, owner, title, writtenAssoc)
+		: addTaskToUnscheduled(blocks, path, title, writtenAssoc);
+	const next = added.map((b) => ({
+		...b,
+		tasks: b.tasks.map((t) => (t.source.line < 0 && t.text === title ? { ...t, status, ...(metadata ? { metadata } : {}) } : t)),
+	}));
+	const { after, reformatted } = writeDay(content, path, heading, next);
+	const where = owner ? blockLabel(owner) : "Unscheduled";
+	return { path, summary: `${where}: [${status}] ${title}${writtenAssoc ? ` [${tagOf(writtenAssoc)}]` : ""}`, before: content, after, reformatted };
+}
+
+/**
+ * Schedule a backlog entry into a block of a day (spec §2.6, decision 32): the
+ * backlog line goes and a task with the same text goes into the block, carrying
+ * the association forward unless the block already has it. A resurface date
+ * doesn't travel; it belonged to the entry. Two changes, made together or not at all.
+ */
+export function scheduleBacklogLine(
+	backlog: { content: string; path: string },
+	day: { content: string; path: string; heading: string },
+	req: { line: string; block: string; status: string },
+	known: Known,
+	elsewhere: (text: string, assoc: string) => string[],
+): Change[] {
+	const removal = removeBacklogLine(backlog.content, backlog.path, req.line);
+	const entry = parseEntry(requestedLine(req.line), { path: backlog.path, line: 0 });
+	// The day's grammar reads a trailing "(…)" as a note on the task where the
+	// backlog's keeps it in the text, so "Fix it (#74)" becomes the task "Fix it"
+	// with the note "#74": the form a day reads back, as when Kairos moves it.
+	const { title, metadata } = stripMetadata(entry.text);
+	const taskLine = serializeTask({
+		source: { path: day.path, line: 0 },
+		text: title,
+		status: " ",
+		...(entry.assoc ? { assoc: entry.assoc } : {}),
+		...(metadata ? { metadata } : {}),
+	}).slice(4);
+	const task = addDayTask(day.content, day.path, day.heading, { line: taskLine, block: req.block, status: req.status }, known, elsewhere);
+	return [task, removal];
+}
+
+// ─── daily note paths ─────────────────────────────────────────
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/**
+ * A date written in a Daily Notes `format` (moment tokens), for the tokens a
+ * daily note name uses: YYYY YY MMMM MMM MM M DD D dddd ddd dd, and [literal]
+ * text. Any other letter is refused rather than guessed at.
+ */
+export function formatDailyName(date: string, format: string): string {
+	if (!isRealDate(date)) refuse(`not a real date: ${JSON.stringify(date)}`);
+	const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+	const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+	const p = (n: number) => String(n).padStart(2, "0");
+	const tokens: Record<string, string> = {
+		YYYY: String(y), YY: String(y).slice(2), MMMM: MONTHS[m - 1]!, MMM: MONTHS[m - 1]!.slice(0, 3), MM: p(m), M: String(m),
+		DD: p(d), D: String(d), dddd: WEEKDAYS[wd]!, ddd: WEEKDAYS[wd]!.slice(0, 3), dd: WEEKDAYS[wd]!.slice(0, 2),
+	};
+	return format.replace(/\[([^\]]*)\]|YYYY|YY|MMMM|MMM|MM|M|DD|D|dddd|ddd|dd|[A-Za-z]/g, (tok, literal: string | undefined) => {
+		if (literal !== undefined) return literal;
+		const v = tokens[tok];
+		if (v === undefined) refuse(`the daily note format ${JSON.stringify(format)} uses ${tok}, which kairos-cli can't write`);
+		return v;
+	});
 }
