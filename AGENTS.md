@@ -27,8 +27,8 @@ This section is for an agent changing a user's Kairos data in a vault (a project
 2. **Scheduling an entry is a move**, not a copy (spec §2.6, decision 32): the backlog line goes, and a task with the same text goes into the day's block. `schedule` does both in one step. The tag is dropped when the block already carries that association, since the task inherits it, and kept otherwise.
 3. **Status says how far it got:** `x` done, `/` still going, ` ` (open) planned and not started. Put a still-going task on the **most recent** day it was worked on, because carry only offers leftovers from the most recent earlier note (`carry.ts`). There is only ever one live copy of a task (open or still going): the CLI refuses a second one on any day two months back or two weeks ahead. To continue it on a later day, the person carries it forward in Kairos.
 4. **Only new work with no backlog entry gets a new task** (`task add`).
-5. **Blocks are the time record.** The CLI adds tasks to blocks that already exist and doesn't make, move or retime blocks. When the right block isn't there, say so rather than writing one by hand.
-6. A project's **status** changes only when the person says it did: paused, dropped, back on, more or less time, a new intention (`status add`).
+5. **Blocks are the time record.** `block add` makes a timed block and `block move` retimes one, both only when the person said when the time was; neither will overlap another block. `task set` ticks a task that is already in a day (done, going, open) instead of adding a second copy.
+6. A project's **status** changes only when the person says it did: paused, dropped, back on, more or less time, a new intention (`status add`). A past record is corrected with `status edit` or taken out with `status remove` only when the person says it was wrong; neither will merge two records. `project set` changes a description, aliases, domain or rollup; a rename is a file move and isn't done here.
 
 ```bash
 npm run build:cli    # → dist/kairos-cli.cjs, self-contained; copy it anywhere
@@ -38,13 +38,19 @@ node dist/kairos-cli.cjs backlog add --vault <vault> --line "Text [Project] 📅
 node dist/kairos-cli.cjs backlog remove --vault <vault> --line "<the line exactly as it is>"
 node dist/kairos-cli.cjs schedule --vault <vault> --line "<backlog line exactly>" --date YYYY-MM-DD --block HH:MM --status done|going|open
 node dist/kairos-cli.cjs task add --vault <vault> --date YYYY-MM-DD --block HH:MM --line "Text [Project]" --status done|going|open
+node dist/kairos-cli.cjs task set --vault <vault> --date YYYY-MM-DD --block HH:MM --line "Text" --status done|going|open
+node dist/kairos-cli.cjs block add --vault <vault> --date YYYY-MM-DD --time 09:00-10:30 --title "Title [Project]"
+node dist/kairos-cli.cjs block move --vault <vault> --date YYYY-MM-DD --block 09:00 --time 13:00-14:30
+node dist/kairos-cli.cjs status edit --vault <vault> --project <name> --date <its date> [--new-date YYYY-MM-DD] [--status ...] [--intensity 0-5|none] [--note <text>|""] [--why <text>|""]
+node dist/kairos-cli.cjs status remove --vault <vault> --project <name> --date <its date>
+node dist/kairos-cli.cjs project set --vault <vault> --project <name> [--description <text>] [--add-alias <a>] [--remove-alias <a>] [--set-domain <domain>|none] [--rollup on|off]
 ```
 
 `--block` is the block's start time, or `Unscheduled`. The day's note must already exist (Kairos makes notes from the user's template); its path comes from the Daily Notes settings in `.obsidian/daily-notes.json`.
 
 `--domain <name>` takes the place of `--project` for a domain. Writes take `--dry-run`, and those that touch one file take `--expect-sha256 <hash of the file as you read it>`; `schedule` writes its two files together or not at all. Output is one JSON object (`before` and `after` hold the whole file, for an undo); exit 0 is done, 1 is refused or check found problems, 2 is a malformed command. Run `check` first: it lists what the plugin itself flags (status entries it would normalise or can't read, unreadable frontmatter) as `problems`, and things it reads fine but would re-lay out or drop on its next edit as `warnings`. Folders come from the vault's `.obsidian/plugins/kairos/data.json`, or the plugin's defaults.
 
-The CLI goes through the plugin's own parser and serializer (`src/projectFile.ts`, `src/backlog.ts`; the rules are in `src/agent/agentWrites.ts`) and reads every write back through them. It refuses rather than guesses: a record on or before the latest one (history is only added to), one identical to the latest, a file whose rewrite would change anything but its layout (a key Kairos doesn't write, a flat `date: status` entry, the body), a backlog line not in the form Kairos writes or tagged with a name no project or domain has, a removal that matches zero lines or more than one, a block that isn't there, a task the day already has, a second live copy, or a schedule section with prose in it (Kairos's section write keeps only list items). When a change is uncertain, don't make it, and don't work around a refusal by editing the file.
+The CLI goes through the plugin's own parser and serializer (`src/projectFile.ts`, `src/backlog.ts`; the rules are in `src/agent/agentWrites.ts`) and reads every write back through them. It refuses rather than guesses: a new record on or before the latest one (`status add` only adds; `status edit` and `status remove` change the past and refuse an edit that would merge two records), one identical to the latest, a file whose rewrite would change anything but its layout (a key Kairos doesn't write, a flat `date: status` entry, the body), a backlog line not in the form Kairos writes or tagged with a name no project or domain has, a removal that matches zero lines or more than one, a block that isn't there, a block that would overlap another, an alias another project or domain already has, a task the day already has, a second live copy, or a schedule section with prose in it (Kairos's section write keeps only list items). When a change is uncertain, don't make it, and don't work around a refusal by editing the file.
 
 The shapes, for reading:
 

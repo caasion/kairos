@@ -19,7 +19,7 @@
 // Pure and vault-free, like the modules it wraps: text in, text out. The Node
 // wrapper that reads and writes files is cli.ts.
 
-import type { Association, BacklogEntry, Block, Domain, LifecycleState, Project, TaskStatus } from "../types";
+import type { Association, BacklogEntry, Block, Domain, LifecycleState, Project, StatusRecord, TaskStatus, TimeRange } from "../types";
 import {
 	INTENSITY_MAX,
 	extractFrontmatter,
@@ -28,6 +28,12 @@ import {
 	parseDomain,
 	parseProject,
 	appendStatus,
+	editStatusRecord,
+	removeStatusRecord,
+	renameGuard,
+	setDescription,
+	setDomain,
+	setRollup,
 	replaceFrontmatter,
 	serializeDomainFrontmatter,
 	serializeProjectFrontmatter,
@@ -35,10 +41,10 @@ import {
 import { parse as parseYaml } from "yaml";
 import { parseBacklog, parseEntry, serializeEntry } from "../backlog";
 import { resolveAssociation } from "../association";
-import { parseSchedule, parseStartClock, stripMetadata } from "../parser";
+import { formatTimeRange, parseSchedule, parseStartClock, parseTimeRangeText, stripMetadata } from "../parser";
 import { serialize, serializeTask } from "../serializer";
 import { sectionBounds, spliceSection } from "../section";
-import { addTaskToBlock, addTaskToUnscheduled } from "../writer";
+import { addTaskToBlock, addTaskToUnscheduled, retimeBlock, setTaskStatus } from "../writer";
 
 /** A change an agent asked for that Kairos won't make. The message says why. */
 export class Refusal extends Error {}
@@ -558,6 +564,259 @@ export function scheduleBacklogLine(
 	}).slice(4);
 	const task = addDayTask(day.content, day.path, day.heading, { line: taskLine, block: req.block, status: req.status }, known, elsewhere);
 	return [task, removal];
+}
+
+// ─── edits: project and domain info, status history ───────────
+//
+// The same guards as addStatus: the file must already be what Kairos writes
+// (no entries it would normalise, nothing a rewrite would drop), the result
+// must read back through the parser as exactly what was meant, and a change
+// that changes nothing is refused rather than written.
+
+/** The entity in a file an agent may edit, or a refusal saying why not. */
+function editableEntity(content: string, path: string, kind: EntityKind): Project | Domain {
+	const entity = parseEntity(content, path, kind);
+	if (!entity) refuse(`${path} is not a Kairos ${kind} file (no kairos/${kind} tag, or its frontmatter doesn't parse)`);
+	if (needsNormalizing(entity)) {
+		const keys = (entity.anomalies ?? []).filter(isFixable).map((a) => a.key);
+		refuse(`${path} has status entries Kairos would rewrite (${keys.join(", ")}); open it in Obsidian with Kairos on so it normalises them, then try again`);
+	}
+	if (!keepsContent(content, entity, kind)) {
+		refuse(`writing ${path} the way Kairos does would also change something besides this edit; run check and fix it first`);
+	}
+	return entity;
+}
+
+/** The written file, refused unless it reads back as `next` and Kairos would leave it as written. */
+function entityChange(content: string, path: string, kind: EntityKind, entity: Project | Domain, next: Project | Domain, summary: string): Change {
+	if (canonical(next) === canonical(entity)) refuse(`${entity.name} already says exactly this; nothing to change`);
+	const after = rewritten(content, next, kind);
+	const reread = parseEntity(after, path, kind);
+	if (!reread || canonical(reread) !== canonical(next) || !isCanonical(after, reread, kind)) {
+		refuse(`the written ${path} would not read back identically through Kairos's parser`);
+	}
+	return { path, summary, before: content, after, reformatted: !isCanonical(content, entity, kind) };
+}
+
+export interface InfoRequest {
+	/** The new description ("" clears it). */
+	description?: string;
+	addAliases?: string[];
+	removeAliases?: string[];
+	/** Projects only: a domain by name or alias, or null to clear it. */
+	domain?: string | null;
+	/** Projects only: show on the domain's row. */
+	rollup?: boolean;
+}
+
+/**
+ * Change a project's or domain's description, aliases, domain or rollup. Its
+ * name is its filename and isn't changed here: a rename is a file move.
+ * An alias that is already another project's or domain's name or alias is
+ * refused, since a daily-note tag would then be ambiguous.
+ */
+export function editInfo(content: string, path: string, kind: EntityKind, req: InfoRequest, known: Known): Change {
+	const entity = editableEntity(content, path, kind);
+	let next: Project | Domain = entity;
+	const parts: string[] = [];
+
+	if (req.description !== undefined) {
+		if (/[\r\n]/.test(req.description)) refuse("description must be one line");
+		next = setDescription(next, req.description);
+		parts.push(next.description ? `description ${JSON.stringify(next.description)}` : "description cleared");
+	}
+	for (const raw of req.removeAliases ?? []) {
+		const a = raw.trim();
+		if (!next.aliases.includes(a)) refuse(`${entity.name} has no alias ${JSON.stringify(a)}`);
+		next = { ...next, aliases: next.aliases.filter((x) => x !== a) };
+		parts.push(`alias − ${a}`);
+	}
+	for (const raw of req.addAliases ?? []) {
+		const a = oneLine("alias", raw);
+		if (!a) refuse("an alias needs some text");
+		if (a === next.name || next.aliases.includes(a)) refuse(`${entity.name} is already called ${JSON.stringify(a)}`);
+		const clash = renameGuard(a, known.projects, known.domains, entity);
+		if (clash) refuse(`${JSON.stringify(a)} is already ${clash}'s name or alias; a tag would be ambiguous`);
+		next = { ...next, aliases: [...next.aliases, a] };
+		parts.push(`alias + ${a}`);
+	}
+	if (req.domain !== undefined || req.rollup !== undefined) {
+		if (kind !== "project") refuse("only a project has a domain or a rollup flag");
+		let project = next as Project;
+		if (req.domain !== undefined) {
+			if (req.domain === null) {
+				project = setDomain(project, undefined);
+				parts.push("domain cleared");
+			} else {
+				const want = req.domain.trim().toLowerCase();
+				const hits = [...known.domains.values()].filter((d) => d.name.toLowerCase() === want || d.aliases.some((x) => x.toLowerCase() === want));
+				if (hits.length !== 1) refuse(hits.length ? `${JSON.stringify(req.domain)} names ${hits.length} domains` : `no Kairos domain is named ${JSON.stringify(req.domain)}`);
+				project = setDomain(project, hits[0]!.id);
+				parts.push(`domain ${hits[0]!.name}`);
+			}
+		}
+		if (req.rollup !== undefined) {
+			project = setRollup(project, req.rollup);
+			parts.push(`rollup ${req.rollup ? "on" : "off"}`);
+		}
+		next = project;
+	}
+	if (parts.length === 0) refuse("nothing to change: give a description, an alias, a domain or rollup");
+	return entityChange(content, path, kind, entity, next, `${entity.name}: ${parts.join(", ")}`);
+}
+
+export interface StatusEditRequest {
+	/** The date of the record to edit, as it is now. */
+	date: string;
+	newDate?: string;
+	status?: string;
+	/** A number replaces it, null clears it, absent keeps it. */
+	intensity?: number | null;
+	/** Text replaces it, "" clears it, absent keeps it. */
+	note?: string;
+	why?: string;
+}
+
+function recordText(r: StatusRecord): string {
+	return [r.status, ...(r.intensity !== undefined ? [`intensity ${r.intensity}`] : []), ...(r.note ? [`note ${JSON.stringify(r.note)}`] : []), ...(r.why ? [`why ${JSON.stringify(r.why)}`] : [])].join(", ");
+}
+
+/**
+ * Correct one past status record: its date, status, intensity, note or why.
+ * Refused when it would collide with or merge into another record, since
+ * Kairos would then quietly drop one; remove that one first if that's meant.
+ */
+export function editStatus(content: string, path: string, kind: EntityKind, req: StatusEditRequest): Change {
+	const entity = editableEntity(content, path, kind);
+	const original = entity.history.find((r) => r.date === req.date);
+	if (!original) refuse(`${entity.name} has no record on ${req.date}`);
+	const date = req.newDate ?? original.date;
+	if (!isRealDate(date)) refuse(`new date must be a real YYYY-MM-DD date, not ${JSON.stringify(date)}`);
+	if (date !== original.date && entity.history.some((r) => r.date === date)) refuse(`${entity.name} already has a record on ${date}`);
+	const status = (req.status ?? original.status) as LifecycleState;
+	if (!LIFECYCLE.includes(status)) refuse(`status must be one of ${LIFECYCLE.join(", ")}, not ${JSON.stringify(req.status)}`);
+	if (kind === "domain" && status === "archived") refuse("domains are never archived");
+	if (req.intensity !== undefined && req.intensity !== null && !(Number.isInteger(req.intensity) && req.intensity >= 0 && req.intensity <= INTENSITY_MAX)) {
+		refuse(`intensity must be a whole number from 0 to ${INTENSITY_MAX}, not ${JSON.stringify(req.intensity)}`);
+	}
+	const note = req.note === undefined ? original.note : oneLine("note", req.note);
+	const edit = {
+		date,
+		status,
+		...(note ? { note } : {}),
+		...(req.why !== undefined ? { why: oneLine("why", req.why) ?? "" } : {}),
+		...(req.intensity !== undefined ? { intensity: req.intensity ?? undefined } : {}),
+	};
+	const next = editStatusRecord(entity, original.date, edit);
+	if (next.history.length !== entity.history.length) {
+		refuse(`that edit would merge the record into its neighbour (Kairos drops a record that repeats the one before it); remove one instead`);
+	}
+	const changed = next.history.find((r) => r.date === date)!;
+	return entityChange(content, path, kind, entity, next, `${entity.name}: record ${original.date} (${recordText(original)}) → ${date} (${recordText(changed)})`);
+}
+
+/** Remove one past record. Refused when its neighbours would then merge, for the same reason. */
+export function removeStatus(content: string, path: string, kind: EntityKind, date: string): Change {
+	const entity = editableEntity(content, path, kind);
+	const original = entity.history.find((r) => r.date === date);
+	if (!original) refuse(`${entity.name} has no record on ${date}`);
+	if (entity.history.length === 1) refuse(`${date} is ${entity.name}'s only record; a project always has one`);
+	const next = removeStatusRecord(entity, date);
+	if (next.history.length !== entity.history.length - 1) {
+		refuse(`removing ${date} would also merge the records either side of it; edit them instead`);
+	}
+	return entityChange(content, path, kind, entity, next, `${entity.name}: record ${date} removed (${recordText(original)})`);
+}
+
+// ─── edits: blocks and task status in a day ───────────────────
+
+function parseRange(text: string): TimeRange {
+	const r = parseTimeRangeText(text);
+	if (!r.ok) refuse(`time ${JSON.stringify(text)}: ${r.error}`);
+	return r.range;
+}
+
+/** Timed blocks in start order, then the untimed ones as they were (the order Kairos writes). */
+function ordered(blocks: Block[]): Block[] {
+	const timed = blocks.filter((b) => b.time).sort((a, b) => a.time!.start - b.time!.start || a.time!.end - b.time!.end);
+	return [...timed, ...blocks.filter((b) => !b.time)];
+}
+
+function overlapping(blocks: Block[], range: TimeRange, except?: Block): Block | undefined {
+	return blocks.find((b) => b !== except && b.time && b.time.start < range.end && range.start < b.time.end);
+}
+
+export interface BlockRequest {
+	/** "09:00-10:30". */
+	time: string;
+	/** The block's text, optionally ending in an `[Assoc]` tag and a `(note)`. */
+	title: string;
+}
+
+/**
+ * Add a timed block to a day. Refused when it overlaps another block: two
+ * blocks sharing time is something to decide, not to guess.
+ */
+export function addBlock(content: string, path: string, heading: string, req: BlockRequest, known: Known): Change {
+	const time = parseRange(req.time);
+	if (/[\r\n]/.test(req.title)) refuse("a block title must be one line");
+	const { title, assoc, metadata } = stripMetadata(req.title.trim().replace(/^[-*+]\s+/, ""));
+	if (title === "") refuse("a block needs a title");
+	if (/^unscheduled$/i.test(title)) refuse("Unscheduled is Kairos's own list, not a block to add");
+	if (assoc && !resolveAssociation(assoc, known.projects, known.domains).resolved) {
+		refuse(`[${tagOf(assoc)}] names no Kairos ${assoc.kind} (by name or alias)`);
+	}
+	const blocks = parseSchedule(content, path, heading);
+	const clash = overlapping(blocks, time);
+	if (clash) refuse(`${formatTimeRange(time)} overlaps ${blockLabel(clash)} (${formatTimeRange(clash.time!)}) in ${path}`);
+	const block: Block = {
+		source: { path, line: -1 },
+		title,
+		...(assoc ? { assoc } : {}),
+		...(metadata ? { metadata } : {}),
+		tasks: [],
+		scheduled: true,
+		time,
+	};
+	const { after, reformatted } = writeDay(content, path, heading, ordered([...blocks, block]));
+	return { path, summary: `block + ${formatTimeRange(time)} ${title}${assoc ? ` [${tagOf(assoc)}]` : ""}`, before: content, after, reformatted };
+}
+
+/** Move or resize the block that starts at `block` to `time`. */
+export function moveBlock(content: string, path: string, heading: string, req: { block: string; time: string }): Change {
+	const blocks = parseSchedule(content, path, heading);
+	const target = findBlock(blocks, req.block, path);
+	if (target === "unscheduled") refuse("Unscheduled has no time to move");
+	const time = parseRange(req.time);
+	if (time.start === target.time!.start && time.end === target.time!.end) refuse(`${blockLabel(target)} is already ${formatTimeRange(time)}`);
+	const clash = overlapping(blocks, time, target);
+	if (clash) refuse(`${formatTimeRange(time)} overlaps ${blockLabel(clash)} (${formatTimeRange(clash.time!)}) in ${path}`);
+	const { after, reformatted } = writeDay(content, path, heading, ordered(retimeBlock(blocks, target, time)));
+	return { path, summary: `block ${target.title}: ${formatTimeRange(target.time!)} → ${formatTimeRange(time)}`, before: content, after, reformatted };
+}
+
+/**
+ * Set an existing task's status: open, still going or done. The task is named
+ * by its block and its text (with its `[Assoc]` tag when two tasks in the block
+ * share the text).
+ */
+export function setDayTask(content: string, path: string, heading: string, req: { line: string; block: string; status: string }): Change {
+	const status = req.status as TaskStatus;
+	if (!AGENT_STATUSES.includes(status)) refuse(`status must be " " (open), "/" (still going) or "x" (done), not ${JSON.stringify(req.status)}`);
+	if (/[\r\n]/.test(req.line)) refuse("a task must be one line");
+	const body = req.line.trim().replace(/^[-*+]\s+/, "").replace(/^\[.\]\s+/, "");
+	const { title, assoc } = stripMetadata(body);
+	if (title === "") refuse("name the task by its text");
+	const blocks = parseSchedule(content, path, heading);
+	const spec = findBlock(blocks, req.block, path);
+	const owner = spec === "unscheduled" ? blocks.find((b) => !b.time && b.title === "Unscheduled") : spec;
+	if (!owner) refuse(`${path} has no Unscheduled list`);
+	const hits = owner.tasks.filter((t) => t.text === title && (!assoc || assocKey(t.assoc ?? owner.assoc) === assocKey(assoc)));
+	if (hits.length !== 1) refuse(hits.length ? `${hits.length} tasks in ${blockLabel(owner)} read ${JSON.stringify(title)}; add its [tag] to say which` : `${blockLabel(owner)} has no task ${JSON.stringify(title)}`);
+	const task = hits[0]!;
+	if (task.status === status) refuse(`${JSON.stringify(title)} is already [${status}]`);
+	const { after, reformatted } = writeDay(content, path, heading, setTaskStatus(blocks, owner, task, status));
+	return { path, summary: `${blockLabel(owner)}: [${task.status}] → [${status}] ${title}`, before: content, after, reformatted };
 }
 
 // ─── daily note paths ─────────────────────────────────────────

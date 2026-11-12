@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
 	Refusal,
 	addBacklogLine,
+	addBlock,
 	addDayTask,
+	editInfo,
+	editStatus,
+	moveBlock,
+	removeStatus,
+	setDayTask,
 	formatDailyName,
 	scheduleBacklogLine,
 	addStatus,
@@ -288,5 +294,100 @@ describe("formatDailyName", () => {
 
 	it("refuses a token it doesn't know rather than guess", () => {
 		expect(refusal(() => formatDailyName("2026-11-03", "gggg-[W]ww"))).toMatch(/uses g/);
+	});
+});
+
+// ─── edits ────────────────────────────────────────────────────
+
+const TWO = ALPHA.replace("    intensity: 2\n---", "    intensity: 2\n  2026-10-01:\n    status: inactive\n    note: exams\n---");
+
+describe("editInfo", () => {
+	it("sets the description and adds an alias, leaving the body alone", () => {
+		const c = editInfo(ALPHA, P, "project", { description: "a small thing", addAliases: ["Al"] }, known());
+		const back = parseProject(c.after, P)!;
+		expect(back.description).toBe("a small thing");
+		expect(back.aliases).toEqual(["Al"]);
+		expect(c.after.endsWith("# Alpha\n\nMy own notes.\n")).toBe(true);
+		expect(c.summary).toBe('Alpha: description "a small thing", alias + Al');
+	});
+
+	it("points a project at a domain by alias, and clears it", () => {
+		const c = editInfo(ALPHA, P, "project", { domain: "Living" }, known());
+		expect(parseProject(c.after, P)!.domain).toBe("d1");
+		const back = editInfo(c.after, P, "project", { domain: null }, known());
+		expect(parseProject(back.after, P)!.domain).toBeUndefined();
+	});
+
+	it.each([
+		["an alias another entity has", () => editInfo(ALPHA, P, "project", { addAliases: ["Living"] }, known()), /already Life/],
+		["an unknown domain", () => editInfo(ALPHA, P, "project", { domain: "Nowhere" }, known()), /no Kairos domain/],
+		["removing an alias it doesn't have", () => editInfo(ALPHA, P, "project", { removeAliases: ["Zed"] }, known()), /no alias/],
+		["a domain on a domain", () => editInfo(DOMAIN, "Domains/Life.md", "domain", { domain: "Life" }, known()), /only a project/],
+		["nothing at all", () => editInfo(ALPHA, P, "project", {}, known()), /nothing to change/],
+		["the same description", () => editInfo(ALPHA, P, "project", { description: "" }, known()), /nothing to change/],
+	])("refuses %s", (_name, fn, msg) => {
+		expect(refusal(fn)).toMatch(msg);
+	});
+});
+
+describe("editStatus and removeStatus", () => {
+	it("corrects a past record's intensity and keeps its note", () => {
+		const c = editStatus(TWO, P, "project", { date: "2026-09-01", intensity: 3 });
+		expect(parseProject(c.after, P)!.history).toEqual([
+			{ date: "2026-09-01", status: "active", intensity: 3 },
+			{ date: "2026-10-01", status: "inactive", note: "exams" },
+		]);
+	});
+
+	it("moves a record's date and clears its note", () => {
+		const c = editStatus(TWO, P, "project", { date: "2026-10-01", newDate: "2026-10-03", note: "" });
+		expect(parseProject(c.after, P)!.history.at(-1)).toEqual({ date: "2026-10-03", status: "inactive" });
+	});
+
+	it("removes a record", () => {
+		const c = removeStatus(TWO, P, "project", "2026-10-01");
+		expect(parseProject(c.after, P)!.history).toHaveLength(1);
+	});
+
+	it.each([
+		["a date with no record", () => editStatus(TWO, P, "project", { date: "2026-09-02", intensity: 1 }), /no record on/],
+		["a move onto another record", () => editStatus(TWO, P, "project", { date: "2026-10-01", newDate: "2026-09-01" }), /already has a record/],
+		["an edit that merges into the one before", () => editStatus(TWO, P, "project", { date: "2026-10-01", status: "active", intensity: 2, note: "" }), /merge/],
+		["the only record", () => removeStatus(ALPHA, P, "project", "2026-09-01"), /only record/],
+		["no change", () => editStatus(TWO, P, "project", { date: "2026-09-01", intensity: 2 }), /nothing to change/],
+	])("refuses %s", (_name, fn, msg) => {
+		expect(refusal(fn)).toMatch(msg);
+	});
+});
+
+describe("addBlock, moveBlock and setDayTask", () => {
+	const DD = "Daily/2026-11-04.md";
+
+	it("adds a block in time order and keeps everything outside the section", () => {
+		const c = addBlock(DAY, DD, H, { time: "10:45-11:00", title: "Walk [D:Life]" }, known());
+		expect(c.after).toContain("- 10:45 - 11:00 Walk [D:Life]\n- 11:00 - 12:00 Errands");
+		expect(c.after.endsWith("## Logs\n\nWrote things.\n")).toBe(true);
+	});
+
+	it("moves a block", () => {
+		const c = moveBlock(DAY, DD, H, { block: "11:00", time: "13:00-14:30" });
+		expect(c.after).toContain("- 13:00 - 14:30 Errands [D:Life]");
+		expect(c.summary).toBe("block Errands: 11:00–12:00 → 13:00–14:30");
+	});
+
+	it("ticks an existing task back open", () => {
+		const c = setDayTask(DAY, DD, H, { line: "Fix the drag", block: "10:00", status: " " });
+		expect(c.after).toContain("\t- [ ] Fix the drag");
+	});
+
+	it.each([
+		["an overlapping block", () => addBlock(DAY, DD, H, { time: "10:30-11:30", title: "Gym" }, known()), /overlaps/],
+		["a bad time", () => addBlock(DAY, DD, H, { time: "10:30", title: "Gym" }, known()), /Write the time/],
+		["an unknown tag", () => addBlock(DAY, DD, H, { time: "14:00-15:00", title: "Gym [Nope]" }, known()), /names no Kairos/],
+		["a move onto another block", () => moveBlock(DAY, DD, H, { block: "11:00", time: "10:15-10:30" }), /overlaps/],
+		["a task that isn't there", () => setDayTask(DAY, DD, H, { line: "Something else", block: "10:00", status: "x" }), /has no task/],
+		["the status it already has", () => setDayTask(DAY, DD, H, { line: "Fix the drag", block: "10:00", status: "x" }), /already/],
+	])("refuses %s", (_name, fn, msg) => {
+		expect(refusal(fn)).toMatch(msg);
 	});
 });

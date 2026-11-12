@@ -9,6 +9,16 @@
 //        --date YYYY-MM-DD --block HH:MM|Unscheduled --status open|/|x
 //   node dist/kairos-cli.cjs task add --vault <path> --date YYYY-MM-DD
 //        --block HH:MM|Unscheduled --line "<text [Assoc]>" --status open|/|x
+//   node dist/kairos-cli.cjs project set --vault <path> (--project <name> | --domain <name>)
+//        [--description <text>] [--add-alias <a>] [--remove-alias <a>]
+//        [--set-domain <domain name or alias> | --set-domain none] [--rollup on|off]
+//   node dist/kairos-cli.cjs status edit --vault <path> (--project | --domain) --date <its date>
+//        [--new-date YYYY-MM-DD] [--status ...] [--intensity 0-5|none] [--note <text>|""] [--why <text>|""]
+//   node dist/kairos-cli.cjs status remove --vault <path> (--project | --domain) --date <its date>
+//   node dist/kairos-cli.cjs block add  --vault <path> --date YYYY-MM-DD --time HH:MM-HH:MM --title "<text [Assoc]>"
+//   node dist/kairos-cli.cjs block move --vault <path> --date YYYY-MM-DD --block HH:MM --time HH:MM-HH:MM
+//   node dist/kairos-cli.cjs task set   --vault <path> --date YYYY-MM-DD --block HH:MM|Unscheduled
+//        --line "<task text [Assoc]>" --status open|/|x
 //   node dist/kairos-cli.cjs check --vault <path>
 //
 // Writes also take --dry-run (report, write nothing) and, when they touch one
@@ -28,7 +38,13 @@ import { DEFAULT_SETTINGS } from "../settingDefinitions";
 import {
 	Refusal,
 	addBacklogLine,
+	addBlock,
 	addDayTask,
+	editInfo,
+	editStatus,
+	moveBlock,
+	removeStatus,
+	setDayTask,
 	addStatus,
 	checkBacklogFile,
 	checkDomainLinks,
@@ -179,12 +195,18 @@ function entityFile(vault: string, folder: string, kind: EntityKind, name: strin
 
 // ─── argv ─────────────────────────────────────────────────────
 
-const VALUE_FLAGS = new Set(["vault", "project", "domain", "date", "status", "intensity", "note", "why", "line", "block", "expect-sha256"]);
+const VALUE_FLAGS = new Set(["vault", "project", "domain", "date", "status", "intensity", "note", "why", "line", "block", "expect-sha256",
+	"description", "add-alias", "remove-alias", "set-domain", "rollup", "new-date", "time", "title"]);
+// Flags that may be given more than once; every value is kept.
+const REPEAT_FLAGS = new Set(["add-alias", "remove-alias"]);
 const BOOL_FLAGS = new Set(["dry-run"]);
+
+const repeated = new Map<string, string[]>();
 
 function parseArgs(argv: string[]): { words: string[]; flags: Map<string, string | true> } {
 	const words: string[] = [];
 	const flags = new Map<string, string | true>();
+	repeated.clear();
 	for (let i = 0; i < argv.length; i++) {
 		const a = argv[i]!;
 		if (!a.startsWith("--")) {
@@ -196,6 +218,8 @@ function parseArgs(argv: string[]): { words: string[]; flags: Map<string, string
 		else if (VALUE_FLAGS.has(name)) {
 			const v = argv[++i];
 			if (v === undefined) throw new UsageError(`--${name} needs a value`);
+			if (REPEAT_FLAGS.has(name)) repeated.set(name, [...(repeated.get(name) ?? []), v]);
+			else if (flags.has(name)) throw new UsageError(`--${name} is given twice`);
 			flags.set(name, v);
 		} else throw new UsageError(`unknown flag --${name}`);
 	}
@@ -367,6 +391,73 @@ function runTaskAdd(vault: string, flags: Map<string, string | true>): Result {
 	return commit(vault, [change], "task add", flags);
 }
 
+/** The project or domain a command names, and its file. */
+function namedEntity(vault: string, flags: Map<string, string | true>): { kind: EntityKind; rel: string } {
+	const paths = vaultPaths(vault);
+	const project = str(flags, "project");
+	const domain = str(flags, "domain");
+	if ((project === undefined) === (domain === undefined)) throw new UsageError("give exactly one of --project or --domain");
+	const kind: EntityKind = project !== undefined ? "project" : "domain";
+	return { kind, rel: entityFile(vault, kind === "project" ? paths.projectsFolder : paths.domainsFolder, kind, (project ?? domain)!) };
+}
+
+function runProjectSet(vault: string, flags: Map<string, string | true>): Result {
+	const { kind, rel } = namedEntity(vault, flags);
+	const setDomain = str(flags, "set-domain");
+	const rollup = str(flags, "rollup");
+	if (rollup !== undefined && rollup !== "on" && rollup !== "off") throw new UsageError("--rollup is on or off");
+	const change = editInfo(read(vault, rel), rel, kind, {
+		...(str(flags, "description") !== undefined ? { description: str(flags, "description") } : {}),
+		...(repeated.has("add-alias") ? { addAliases: repeated.get("add-alias") } : {}),
+		...(repeated.has("remove-alias") ? { removeAliases: repeated.get("remove-alias") } : {}),
+		...(setDomain !== undefined ? { domain: setDomain === "none" ? null : setDomain } : {}),
+		...(rollup !== undefined ? { rollup: rollup === "on" } : {}),
+	}, scan(vault, vaultPaths(vault)));
+	return commit(vault, [change], "project set", flags);
+}
+
+function runStatusEdit(vault: string, verb: string, flags: Map<string, string | true>): Result {
+	const { kind, rel } = namedEntity(vault, flags);
+	const date = need(flags, "date");
+	if (verb === "remove") return commit(vault, [removeStatus(read(vault, rel), rel, kind, date)], "status remove", flags);
+	const raw = str(flags, "intensity");
+	let intensity: number | null | undefined;
+	if (raw === "none") intensity = null;
+	else if (raw !== undefined) {
+		if (!/^\d+$/.test(raw)) throw new Refusal(`intensity must be a whole number from 0 to 5, or none, not ${JSON.stringify(raw)}`);
+		intensity = Number(raw);
+	}
+	const change = editStatus(read(vault, rel), rel, kind, {
+		date,
+		...(str(flags, "new-date") !== undefined ? { newDate: str(flags, "new-date") } : {}),
+		...(str(flags, "status") !== undefined ? { status: str(flags, "status") } : {}),
+		...(intensity !== undefined ? { intensity } : {}),
+		...(str(flags, "note") !== undefined ? { note: str(flags, "note") } : {}),
+		...(str(flags, "why") !== undefined ? { why: str(flags, "why") } : {}),
+	});
+	return commit(vault, [change], "status edit", flags);
+}
+
+function runBlock(vault: string, verb: string, flags: Map<string, string | true>): Result {
+	const paths = vaultPaths(vault);
+	const day = dayNote(vault, need(flags, "date"));
+	if (verb === "add") {
+		const change = addBlock(day.content, day.rel, paths.scheduleHeading, { time: need(flags, "time"), title: need(flags, "title") }, scan(vault, paths));
+		return commit(vault, [change], "block add", flags);
+	}
+	if (verb === "move") {
+		return commit(vault, [moveBlock(day.content, day.rel, paths.scheduleHeading, { block: need(flags, "block"), time: need(flags, "time") })], "block move", flags);
+	}
+	throw new UsageError(`unknown block command ${JSON.stringify(verb)}`);
+}
+
+function runTaskSet(vault: string, flags: Map<string, string | true>): Result {
+	const paths = vaultPaths(vault);
+	const day = dayNote(vault, need(flags, "date"));
+	const change = setDayTask(day.content, day.rel, paths.scheduleHeading, { line: need(flags, "line"), block: need(flags, "block"), status: statusFlag(flags) });
+	return commit(vault, [change], "task set", flags);
+}
+
 function runCheck(vault: string): Result {
 	const paths = vaultPaths(vault);
 	const known = scan(vault, paths);
@@ -406,6 +497,10 @@ export function run(argv: string[]): Result {
 		if (noun === "backlog" && verb) return runBacklog(vault, verb, flags);
 		if (noun === "schedule" && verb === undefined) return runSchedule(vault, flags);
 		if (noun === "task" && verb === "add") return runTaskAdd(vault, flags);
+		if (noun === "task" && verb === "set") return runTaskSet(vault, flags);
+		if (noun === "project" && verb === "set") return runProjectSet(vault, flags);
+		if (noun === "status" && (verb === "edit" || verb === "remove")) return runStatusEdit(vault, verb, flags);
+		if (noun === "block" && verb) return runBlock(vault, verb, flags);
 		throw new UsageError(`unknown command ${JSON.stringify(words.join(" "))}`);
 	} catch (e) {
 		if (e instanceof Refusal) return { code: 1, out: { ok: false, refused: e.message } };
