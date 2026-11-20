@@ -20,6 +20,9 @@
 //   node dist/kairos-cli.cjs task set   --vault <path> --date YYYY-MM-DD --block HH:MM|Unscheduled
 //        --line "<task text [Assoc]>" --status open|/|x
 //   node dist/kairos-cli.cjs check --vault <path>
+//   node dist/kairos-cli.cjs call <tool> --vault <path> --json '<arguments>' [--create-days] [--journal <file>]
+//        runs one of the MCP server's tools (tools.ts) with the same rules and
+//        receipt; `call list` prints the tools and their argument schemas.
 //
 // Writes also take --dry-run (report, write nothing) and, when they touch one
 // file, --expect-sha256 <hex> (refuse unless the file still hashes to what the
@@ -30,11 +33,7 @@
 // check found problems; 2 for a malformed command. The rules themselves live in
 // agentWrites.ts; this file only finds the files, reads and writes them.
 
-import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import * as nodePath from "node:path";
-import type { Domain, Project } from "../types";
-import { DEFAULT_SETTINGS } from "../settingDefinitions";
 import {
 	Refusal,
 	addBacklogLine,
@@ -48,158 +47,25 @@ import {
 	addStatus,
 	checkBacklogFile,
 	checkDomainLinks,
-	checkEntityFile,
-	dayTasks,
-	formatDailyName,
-	isRealDate,
 	removeBacklogLine,
 	scheduleBacklogLine,
 	type Change,
 	type EntityKind,
-	type Finding,
-	type Known,
 } from "./agentWrites";
+import { TOOLS, callTool } from "./tools";
+import { dayNote, entityFile, liveCopies, read, scan, sha256, vaultPaths, writeChanges } from "./vault";
 
 /** Thrown for a command that can't be run as typed (exit 2, not a refusal). */
 class UsageError extends Error {}
 
-interface Paths {
-	projectsFolder: string;
-	domainsFolder: string;
-	backlogPath: string;
-	scheduleHeading: string;
-}
-
-/** The folders the vault's Kairos is set to, falling back to the plugin's defaults. */
-function vaultPaths(vault: string): Paths {
-	const paths: Paths = {
-		projectsFolder: DEFAULT_SETTINGS.projectsFolder,
-		domainsFolder: DEFAULT_SETTINGS.domainsFolder,
-		backlogPath: DEFAULT_SETTINGS.backlogPath,
-		scheduleHeading: DEFAULT_SETTINGS.scheduleHeading,
-	};
-	try {
-		const raw = fs.readFileSync(nodePath.join(vault, ".obsidian", "plugins", "kairos", "data.json"), "utf8");
-		const data = JSON.parse(raw) as Record<string, unknown>;
-		for (const key of Object.keys(paths) as (keyof Paths)[]) {
-			const v = data[key];
-			if (typeof v === "string" && v.trim() !== "") paths[key] = key === "scheduleHeading" ? v.trim() : v.replace(/^\/+|\/+$/g, "");
-		}
-	} catch {
-		// No settings file, or one that doesn't parse: the defaults are what Kairos uses then too.
-	}
-	return paths;
-}
-
-/** Where the Daily Notes plugin keeps a day's note, by its folder and name format. */
-function dailyNotePath(vault: string, date: string): string {
-	let folder = "";
-	let format = "YYYY-MM-DD";
-	try {
-		const data = JSON.parse(fs.readFileSync(nodePath.join(vault, ".obsidian", "daily-notes.json"), "utf8")) as Record<string, unknown>;
-		if (typeof data.folder === "string") folder = data.folder.replace(/^\/+|\/+$/g, "");
-		if (typeof data.format === "string" && data.format.trim() !== "") format = data.format.trim();
-	} catch {
-		// No Daily Notes settings: its defaults, a YYYY-MM-DD note at the vault root.
-	}
-	const name = `${formatDailyName(date, format)}.md`;
-	return folder ? `${folder}/${name}` : name;
-}
-
-function shiftDate(date: string, days: number): string {
-	const d = new Date(`${date}T00:00:00Z`);
-	d.setUTCDate(d.getUTCDate() + days);
-	return d.toISOString().slice(0, 10);
-}
-
-// How far around the target day to look for another live copy of a task:
-// carry only ever offers the most recent earlier note, so two months back and
-// two weeks ahead covers every copy an agent could collide with.
-const LIVE_WINDOW = { back: 60, ahead: 14 };
-
-/** Days other than `date` where a task with this text and association is still open or going. */
-function liveCopies(vault: string, heading: string, date: string): (text: string, assoc: string) => string[] {
-	const days: [string, ReturnType<typeof dayTasks>][] = [];
-	for (let i = -LIVE_WINDOW.back; i <= LIVE_WINDOW.ahead; i++) {
-		if (i === 0) continue;
-		const d = shiftDate(date, i);
-		const rel = dailyNotePath(vault, d);
-		if (!fs.existsSync(nodePath.join(vault, rel))) continue;
-		days.push([d, dayTasks(read(vault, rel), rel, heading)]);
-	}
-	return (text, assoc) =>
-		days
-			.filter(([, tasks]) => tasks.some((t) => t.text === text && t.assoc === assoc && (t.status === " " || t.status === "/")))
-			.map(([d]) => d);
-}
-
-/** Every `.md` file under a vault folder, as vault-relative paths, sorted. */
-function markdownUnder(vault: string, folder: string): string[] {
-	const out: string[] = [];
-	const walk = (rel: string) => {
-		let names: fs.Dirent[];
-		try {
-			names = fs.readdirSync(nodePath.join(vault, rel), { withFileTypes: true });
-		} catch {
-			return;
-		}
-		for (const d of names) {
-			if (d.name.startsWith(".")) continue;
-			const child = `${rel}/${d.name}`;
-			if (d.isDirectory()) walk(child);
-			else if (d.isFile() && d.name.endsWith(".md")) out.push(child);
-		}
-	};
-	walk(folder);
-	return out.sort();
-}
-
-function read(vault: string, rel: string): string {
-	return fs.readFileSync(nodePath.join(vault, rel), "utf8");
-}
-
-function sha256(s: string): string {
-	return createHash("sha256").update(s, "utf8").digest("hex");
-}
-
-/** Every project and domain Kairos would index, plus what check says about each file. */
-function scan(vault: string, paths: Paths): Known & { findings: Finding[]; files: number } {
-	const projects = new Map<string, Project>();
-	const domains = new Map<string, Domain>();
-	const findings: Finding[] = [];
-	let files = 0;
-	for (const [kind, folder] of [["project", paths.projectsFolder], ["domain", paths.domainsFolder]] as [EntityKind, string][]) {
-		for (const rel of markdownUnder(vault, folder)) {
-			files++;
-			const { entity, findings: f } = checkEntityFile(read(vault, rel), rel, kind);
-			findings.push(...f);
-			if (!entity) continue;
-			const map = (kind === "project" ? projects : domains) as Map<string, Project | Domain>;
-			if (map.has(entity.name)) {
-				findings.push({ level: "problem", path: rel, kind: "duplicate-name", detail: `another ${kind} file is also named ${entity.name}` });
-			}
-			map.set(entity.name, entity);
-		}
-	}
-	return { projects, domains, findings, files };
-}
-
-/** The one file for a project or domain name. Aliases are not followed: a write names the file. */
-function entityFile(vault: string, folder: string, kind: EntityKind, name: string): string {
-	if (name.trim() === "" || /[/\\]/.test(name)) throw new Refusal(`${JSON.stringify(name)} is not a ${kind} name`);
-	const hits = markdownUnder(vault, folder).filter((rel) => nodePath.posix.basename(rel, ".md") === name);
-	if (hits.length === 0) throw new Refusal(`no Kairos ${kind} file named ${JSON.stringify(name)} under ${folder}`);
-	if (hits.length > 1) throw new Refusal(`${hits.length} files are named ${JSON.stringify(name)} under ${folder}`);
-	return hits[0]!;
-}
 
 // ─── argv ─────────────────────────────────────────────────────
 
 const VALUE_FLAGS = new Set(["vault", "project", "domain", "date", "status", "intensity", "note", "why", "line", "block", "expect-sha256",
-	"description", "add-alias", "remove-alias", "set-domain", "rollup", "new-date", "time", "title"]);
+	"description", "add-alias", "remove-alias", "set-domain", "rollup", "new-date", "time", "title", "json", "journal"]);
 // Flags that may be given more than once; every value is kept.
 const REPEAT_FLAGS = new Set(["add-alias", "remove-alias"]);
-const BOOL_FLAGS = new Set(["dry-run"]);
+const BOOL_FLAGS = new Set(["dry-run", "create-days"]);
 
 const repeated = new Map<string, string[]>();
 
@@ -241,15 +107,6 @@ function need(flags: Map<string, string | true>, name: string): string {
 
 type Result = { code: number; out: Record<string, unknown> };
 
-/** Write a file beside itself and rename it over, so a reader never sees half a file. */
-function writeAtomic(vault: string, rel: string, text: string): void {
-	const abs = nodePath.join(vault, rel);
-	// The dot-name keeps Obsidian from indexing the temp file.
-	const tmp = nodePath.join(nodePath.dirname(abs), `.${nodePath.basename(abs)}.kairos-cli.tmp`);
-	fs.writeFileSync(tmp, text, "utf8");
-	fs.renameSync(tmp, abs);
-	if (read(vault, rel) !== text) throw new Error(`${rel} did not read back as written`);
-}
 
 /**
  * Make one or more changes, all or none: when a later write fails, the files
@@ -259,22 +116,7 @@ function commit(vault: string, changes: Change[], action: string, flags: Map<str
 	const dryRun = flags.get("dry-run") === true;
 	const expect = str(flags, "expect-sha256");
 	if (expect && changes.length !== 1) throw new UsageError("--expect-sha256 is for commands that touch one file");
-	if (expect && expect !== sha256(changes[0]!.before)) {
-		throw new Refusal(`${changes[0]!.path} changed since it was last read`);
-	}
-	if (!dryRun) {
-		const done: Change[] = [];
-		try {
-			for (const c of changes) {
-				if (read(vault, c.path) !== c.before) throw new Refusal(`${c.path} changed while this ran`);
-				writeAtomic(vault, c.path, c.after);
-				done.push(c);
-			}
-		} catch (e) {
-			for (const c of done.reverse()) writeAtomic(vault, c.path, c.before);
-			throw e;
-		}
-	}
+	writeChanges(vault, changes, { dryRun, ...(expect ? { expect: { [changes[0]!.path]: expect } } : {}) });
 	const files = changes.map((c) => ({
 		file: c.path,
 		summary: c.summary,
@@ -348,13 +190,6 @@ function statusFlag(flags: Map<string, string | true>): string {
 	return ({ open: " ", going: "/", done: "x" } as Record<string, string>)[v] ?? v;
 }
 
-/** The day's note, which must already exist: making one from its template is Kairos's job. */
-function dayNote(vault: string, date: string): { rel: string; content: string } {
-	if (!isRealDate(date)) throw new Refusal(`date must be a real YYYY-MM-DD date, not ${JSON.stringify(date)}`);
-	const rel = dailyNotePath(vault, date);
-	if (!fs.existsSync(nodePath.join(vault, rel))) throw new Refusal(`no daily note for ${date} at ${rel}; open that day in Kairos first`);
-	return { rel, content: read(vault, rel) };
-}
 
 function runSchedule(vault: string, flags: Map<string, string | true>): Result {
 	const paths = vaultPaths(vault);
@@ -485,6 +320,25 @@ function runCheck(vault: string): Result {
 	};
 }
 
+function runCall(vault: string, name: string | undefined, flags: Map<string, string | true>): Result {
+	if (name === undefined || name === "list") {
+		return { code: 0, out: { ok: true, tools: TOOLS.map((t) => ({ name: t.name, write: t.write, description: t.description, inputSchema: t.inputSchema })) } };
+	}
+	let args: unknown = {};
+	const json = str(flags, "json");
+	if (json !== undefined) {
+		try {
+			args = JSON.parse(json);
+		} catch {
+			throw new UsageError("--json is not valid JSON");
+		}
+	}
+	if (typeof args !== "object" || args === null || Array.isArray(args)) throw new UsageError("--json must be an object of the tool's arguments");
+	const journal = str(flags, "journal");
+	const { ok, result } = callTool(vault, name, args as Record<string, unknown>, { createDays: flags.get("create-days") === true, ...(journal ? { journal } : {}) });
+	return { code: ok ? 0 : 1, out: result as Record<string, unknown> };
+}
+
 /** Run one command. Never throws and never exits: the caller prints and exits. */
 export function run(argv: string[]): Result {
 	try {
@@ -492,6 +346,7 @@ export function run(argv: string[]): Result {
 		const vault = need(flags, "vault");
 		if (!fs.existsSync(vault) || !fs.statSync(vault).isDirectory()) throw new UsageError(`no vault folder at ${vault}`);
 		const [noun, verb] = words;
+		if (noun === "call") return runCall(vault, verb, flags);
 		if (noun === "check" && verb === undefined) return runCheck(vault);
 		if (noun === "status" && verb === "add") return runStatusAdd(vault, flags);
 		if (noun === "backlog" && verb) return runBacklog(vault, verb, flags);

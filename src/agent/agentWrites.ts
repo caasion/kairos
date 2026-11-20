@@ -49,7 +49,7 @@ import { addTaskToBlock, addTaskToUnscheduled, retimeBlock, setTaskStatus } from
 /** A change an agent asked for that Kairos won't make. The message says why. */
 export class Refusal extends Error {}
 
-function refuse(message: string): never {
+export function refuse(message: string): never {
 	throw new Refusal(message);
 }
 
@@ -75,7 +75,7 @@ export function isRealDate(s: string): boolean {
 }
 
 /** JSON with sorted keys, so two values compare by content rather than key order. */
-function canonical(v: unknown): string {
+export function canonical(v: unknown): string {
 	return JSON.stringify(v, (_k, value: unknown) =>
 		value && typeof value === "object" && !Array.isArray(value)
 			? Object.fromEntries(
@@ -89,7 +89,7 @@ function canonical(v: unknown): string {
 
 // ─── projects and domains ─────────────────────────────────────
 
-function parseEntity(content: string, path: string, kind: EntityKind): Project | Domain | null {
+export function parseEntity(content: string, path: string, kind: EntityKind): Project | Domain | null {
 	return kind === "project" ? parseProject(content, path) : parseDomain(content, path);
 }
 
@@ -113,7 +113,7 @@ export function isCanonical(content: string, entity: Project | Domain, kind: Ent
 }
 
 /** Everything after the frontmatter's closing `---` line. */
-function bodyOf(content: string): string {
+export function bodyOf(content: string): string {
 	const m = /^---\r?\n[\s\S]*?\r?\n---(\r?\n|$)/.exec(content);
 	return m ? content.slice(m[0].length) : content;
 }
@@ -219,16 +219,16 @@ function entryShape(e: BacklogEntry): unknown {
 	return { text: e.text, assoc: e.assoc, resurface: e.resurface };
 }
 
-function sameEntries(a: BacklogEntry[], b: BacklogEntry[]): boolean {
+export function sameEntries(a: BacklogEntry[], b: BacklogEntry[]): boolean {
 	return canonical(a.map(entryShape)) === canonical(b.map(entryShape));
 }
 
-function looseKey(s: string): string {
+export function looseKey(s: string): string {
 	return s.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
 }
 
 /** A backlog line as an agent passes it: one line, with or without the `- `. */
-function requestedLine(line: string): string {
+export function requestedLine(line: string): string {
 	if (/[\r\n]/.test(line)) refuse("a backlog line must be one line");
 	return line.trim().replace(/^[-*+]\s+/, "");
 }
@@ -271,7 +271,7 @@ export function addBacklogLine(content: string, path: string, line: string, know
 }
 
 /** The entry body of a list line exactly as typed, after its `- ` marker. */
-function rawBody(line: string): string {
+export function rawBody(line: string): string {
 	return line.replace(/^[ \t]*[-*+]\s+/, "").trim();
 }
 
@@ -391,13 +391,13 @@ export function checkDomainLinks(known: Known): Finding[] {
 // finished or moved, which is what carry (carry.ts) relies on.
 
 /** The statuses an agent writes: open, half-done (still going), done. */
-const AGENT_STATUSES: readonly TaskStatus[] = [" ", "/", "x"];
+export const AGENT_STATUSES: readonly TaskStatus[] = [" ", "/", "x"];
 
-function assocKey(a: Association | undefined): string {
+export function assocKey(a: Association | undefined): string {
 	return a ? `${a.kind}:${a.id}` : "";
 }
 
-function tagOf(a: Association): string {
+export function tagOf(a: Association): string {
 	return a.kind === "domain" ? `D:${a.id}` : a.id;
 }
 
@@ -409,7 +409,7 @@ export interface DayTask {
 	block: string;
 }
 
-function blockLabel(b: Block): string {
+export function blockLabel(b: Block): string {
 	if (!b.time) return b.title;
 	const p = (n: number) => String(n).padStart(2, "0");
 	const clock = (m: number) => `${p(Math.floor(m / 60))}:${p(m % 60)}`;
@@ -444,7 +444,7 @@ const LIST_LINE = /^[ \t]*[-*+]\s+/;
  * section (the serializer only writes list items), or anything at all outside
  * it. Layout inside the section may change, and the result says so.
  */
-function writeDay(content: string, path: string, heading: string, blocks: Block[]): { after: string; reformatted: boolean } {
+export function writeDay(content: string, path: string, heading: string, blocks: Block[]): { after: string; reformatted: boolean } {
 	const lines = content.split(/\r?\n/);
 	const bounds = sectionBounds(lines, heading);
 	if (!bounds) refuse(`${path} has no "${heading}" section`);
@@ -469,7 +469,7 @@ function writeDay(content: string, path: string, heading: string, blocks: Block[
 }
 
 /** The block a request names: a start time ("09:30") or "Unscheduled". */
-function findBlock(blocks: Block[], spec: string, path: string): Block | "unscheduled" {
+export function findBlock(blocks: Block[], spec: string, path: string): Block | "unscheduled" {
 	if (/^unscheduled$/i.test(spec.trim())) return "unscheduled";
 	const start = parseStartClock(spec);
 	if (start === undefined) refuse(`block must be a start time like 09:30, or Unscheduled, not ${JSON.stringify(spec)}`);
@@ -574,7 +574,7 @@ export function scheduleBacklogLine(
 // that changes nothing is refused rather than written.
 
 /** The entity in a file an agent may edit, or a refusal saying why not. */
-function editableEntity(content: string, path: string, kind: EntityKind): Project | Domain {
+export function editableEntity(content: string, path: string, kind: EntityKind): Project | Domain {
 	const entity = parseEntity(content, path, kind);
 	if (!entity) refuse(`${path} is not a Kairos ${kind} file (no kairos/${kind} tag, or its frontmatter doesn't parse)`);
 	if (needsNormalizing(entity)) {
@@ -730,19 +730,19 @@ export function removeStatus(content: string, path: string, kind: EntityKind, da
 
 // ─── edits: blocks and task status in a day ───────────────────
 
-function parseRange(text: string): TimeRange {
+export function parseRange(text: string): TimeRange {
 	const r = parseTimeRangeText(text);
 	if (!r.ok) refuse(`time ${JSON.stringify(text)}: ${r.error}`);
 	return r.range;
 }
 
 /** Timed blocks in start order, then the untimed ones as they were (the order Kairos writes). */
-function ordered(blocks: Block[]): Block[] {
+export function ordered(blocks: Block[]): Block[] {
 	const timed = blocks.filter((b) => b.time).sort((a, b) => a.time!.start - b.time!.start || a.time!.end - b.time!.end);
 	return [...timed, ...blocks.filter((b) => !b.time)];
 }
 
-function overlapping(blocks: Block[], range: TimeRange, except?: Block): Block | undefined {
+export function overlapping(blocks: Block[], range: TimeRange, except?: Block): Block | undefined {
 	return blocks.find((b) => b !== except && b.time && b.time.start < range.end && range.start < b.time.end);
 }
 

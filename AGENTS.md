@@ -60,7 +60,9 @@ The shapes, for reading:
 
 Which fields are the user's words: a status record's `note` (the intention for that stretch, shown as the Timeline bar's label), its `why` (what moved the project into this state), a backlog entry's text, and a new task's text. Write them only from what the user said, in their words. `intensity` is a level only the user sets; leave it out unless they gave one, since a missing intensity means no claim was made, not a default. `date` is the day the change took effect. `id`, `domain_id`, `tags` and `aliases` are Kairos's; never change them.
 
-The CLI doesn't create, rename or delete projects and domains, make or change blocks, change a task already in a day, create daily notes, or write the routines file. Those are done in Kairos by the user.
+The same rules, and more of them, are also an MCP server and a `call` subcommand: `npm run build:cli` writes `dist/kairos-mcp.cjs` beside the CLI, and `docs/agents.md` says how to add it to Claude Code. Its tools read a day, a run of days, the projects and the backlog, and find a task across days; and they move a task to another block or day (a move, as carry does), send one back to the backlog or delete it, delete a block (its tasks go to Unscheduled) or move it to another day, note what happened in a block, reorder or reword a backlog entry, and write a section of a project's notes inside AI markers, never replacing text outside them. Each write is all-or-none, returns a receipt with a short diff, can be undone, and is one commit when the vault is a git repository. The rules for those are in `src/agent/dayWrites.ts`, the tools in `src/agent/tools.ts`.
+
+Neither creates, renames or deletes projects and domains, sets a task to cancelled, or writes the routines file. Those are done in Kairos by the user.
 
 ## Environment & tooling
 
