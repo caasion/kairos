@@ -14,12 +14,14 @@
 		"svelte-check": "svelte-check --tsconfig tsconfig.json",
 		"lint:css": "stylelint styles.css \"src/**/*.svelte\"",
 		"check": "npm run build && npm run lint && npm run lint:css && npm test && npm run svelte-check -- --threshold error",
-		"demo-vault": "node scripts/demo-vault.mjs"
+		"demo-vault": "node scripts/demo-vault.mjs",
+		"build:cli": "node esbuild.cli.mjs"
 	},
 	"keywords": [],
 	"license": "0-BSD",
 	"devDependencies": {
 		"@eslint/js": "^9.39.4",
+		"@modelcontextprotocol/sdk": "^1.32.2",
 		"@types/node": "^22.15.17",
 		"esbuild": "^0.28.2",
 		"esbuild-svelte": "^0.9.5",

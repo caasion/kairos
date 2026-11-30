@@ -54,8 +54,11 @@ export function replaceFrontmatter(content: string, fence: string): string {
 	const m = FRONTMATTER.exec(content);
 	// The fence already ends in a newline; keep exactly one blank line before body.
 	if (!m) return `${fence}${content.startsWith("\n") ? "" : "\n"}${content}`;
+	// The match stops at the closing `---`, before its line break. Dropping that
+	// one line break and nothing else leaves the body exactly as it was, so a
+	// write never adds a blank line (it used to add one per write).
 	const body = content.slice(m[0].length).replace(/^\r?\n/, "");
-	return `${fence}\n${body}`;
+	return `${fence}${body}`;
 }
 
 interface RawFrontmatter {
