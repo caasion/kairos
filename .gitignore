@@ -23,3 +23,6 @@ data.json
 
 # The agent CLI bundle (npm run build:cli)
 dist/
+
+# The vault `npm run demo-vault` builds
+demo-vault/

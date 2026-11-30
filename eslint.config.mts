@@ -33,8 +33,10 @@ export default defineConfig(
 	globalIgnores([
 		'node_modules',
 		'dist',
+		'demo-vault',
 		'esbuild.config.mjs',
 		'esbuild.cli.mjs',
+		'scripts',
 		'stylelint.config.mjs',
 		'version-bump.mjs',
 		'versions.json',

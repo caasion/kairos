@@ -1,6 +1,6 @@
 {
 	"name": "kairos",
-	"version": "1.2.0",
+	"version": "1.2.1",
 	"description": "Seize the moment. Get things done. Obsidian Plugin.",
 	"main": "main.js",
 	"type": "module",
@@ -13,6 +13,8 @@
 		"test:watch": "vitest",
 		"svelte-check": "svelte-check --tsconfig tsconfig.json",
 		"lint:css": "stylelint styles.css \"src/**/*.svelte\"",
+		"check": "npm run build && npm run lint && npm run lint:css && npm test && npm run svelte-check -- --threshold error",
+		"demo-vault": "node scripts/demo-vault.mjs",
 		"build:cli": "node esbuild.cli.mjs"
 	},
 	"keywords": [],

@@ -68,6 +68,8 @@
 		onNest: (task: ResolvedTask, anchor: DOMRect) => void;
 		// Move a task off this day and back into the backlog.
 		onMoveToBacklog: (task: ResolvedTask) => void;
+		/** Put a copy of a task right after it (the task menu's Duplicate). */
+		onDuplicate?: (task: ResolvedTask) => void;
 		// A long-press on a regular task began a grid drag-to-reschedule.
 		onTaskGrab?: (task: ResolvedTask, event: PointerEvent) => void;
 		// A long-press on a block's header began a block drag.
@@ -88,10 +90,13 @@
 		// (see taskDrag's `hitTestGridGroup`): `dropGroup` is the one a live drag
 		// would land in (a block line, or "unscheduled"), and `unscheduledSlot`
 		// shows an empty Unscheduled group to drop into while a drag is live.
+		// `dropLine` is the group that draws the drop line under its last task,
+		// where a drop would append (see gridModel's `gridDropLine`).
 		blockGroups: BlockGroup[];
 		chipFor?: (task: ResolvedTask) => string | undefined;
 		date?: ISODate;
 		dropGroup?: number | "unscheduled";
+		dropLine?: number | "unscheduled";
 		unscheduledSlot?: boolean;
 		// Add a new task to a group's block (its "+").
 		onCreateInBlock?: (block: Block) => void;
@@ -126,6 +131,7 @@
 		onRevealBlock,
 		onNest,
 		onMoveToBacklog,
+		onDuplicate,
 		onTaskGrab,
 		onBlockGrab,
 		dragTaskKey,
@@ -137,6 +143,7 @@
 		chipFor,
 		date,
 		dropGroup,
+		dropLine,
 		unscheduledSlot = false,
 		onCreateInBlock,
 		isBlockLinked,
@@ -248,6 +255,7 @@
 			onEditAssoc: () => editBlockAssoc(group),
 			onDelete: () => onDeleteBlock?.(block),
 			onReveal: block.time ? () => onRevealBlock(block) : undefined,
+			onOpenNote: block.assoc ? () => onNavigate(block.assoc!) : undefined,
 		});
 		menu.showAtMouseEvent(e);
 	}
@@ -327,6 +335,7 @@
 				onNest={(rect) => onNest(task, rect)}
 				nestLabel={isUnscheduledBlock(task.block) ? "Nest under block" : "Move to another block"}
 				onMoveToBacklog={() => onMoveToBacklog(task)}
+				onDuplicate={onDuplicate ? () => onDuplicate(task) : undefined}
 				onRepeat={() => requestRepeat(task, task.block)}
 				trailing={chipFor?.(task)}
 				onGrab={onTaskGrab ? (e) => grabOf(task, e) : undefined}
@@ -397,7 +406,7 @@
 					onpointerenter={() => onBlockHover?.(block, true)}
 					onpointerleave={() => onBlockHover?.(block, false)}
 					use:leaveOnRemove={() => onBlockHover?.(block, false)}
-					use:actionZone={{ layout: "stack" }}
+					use:actionZone={{ layout: "stack", menu: true }}
 					use:grabOnHold={onBlockGrab ? (e) => onBlockGrab(block, e) : undefined}
 				>
 					<!-- Action stack, woken from the header's top-right corner, the
@@ -475,6 +484,9 @@
 			{#each group.tasks as task, j (task.source.path + ":" + task.source.line)}
 				{@render taskItem(task, at + j)}
 			{/each}
+			{#if dropLine === dropKey(group)}
+				<div class="kairos-drop-line grid-cell-drop-line"></div>
+			{/if}
 			{#if isUnscheduledBlock(group.block)}
 				{@render draftTail()}
 			{:else if draftOpen && draftBlock === group.block.source.line && onDraftSubmit && onDraftClose}
@@ -504,6 +516,9 @@
 			data-grid-drop-date={date}
 		>
 			<div class="grid-cell-group-header grid-cell-block-header unscheduled">Unscheduled</div>
+			{#if dropLine === "unscheduled"}
+				<div class="kairos-drop-line grid-cell-drop-line"></div>
+			{/if}
 		</div>
 	{/if}
 
@@ -747,6 +762,10 @@
 	}
 	.grid-cell-block-group.drop-target .grid-cell-block-header {
 		color: var(--text-normal);
+	}
+	/* The drop line under the group's last task, clear of the group's outline. */
+	.grid-cell-drop-line {
+		margin: 1px var(--size-4-1) var(--size-4-1);
 	}
 	/* The empty Unscheduled slot shown during a drag: a dashed outline so it
 	   reads as a place to drop, not a group with tasks. */
