@@ -190,7 +190,7 @@ export function writeChanges(vault: string, changes: Change[], opts: { dryRun?: 
 // When the vault is a git repository and the caller asks, each write is one
 // commit holding only the files it touched, with its receipt as the message, so
 // any write can be reverted on its own. Edits already sitting uncommitted in
-// those files (his, or another tool's) are committed first by themselves, so a
+// those files (the user's, or another tool's) are committed first by themselves, so a
 // write's commit never carries anyone else's change.
 
 function git(vault: string, args: string[]): { ok: boolean; out: string } {
@@ -199,7 +199,7 @@ function git(vault: string, args: string[]): { ok: boolean; out: string } {
 			return { ok: true, out: execFileSync("git", ["-C", vault, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }) };
 		} catch (e) {
 			const err = (e as { stderr?: string }).stderr ?? String(e);
-			// Another writer (the filer, a session) holds the index: wait a moment and try again.
+			// Another writer (another tool, a session) holds the index: wait a moment and try again.
 			if (/index\.lock/.test(err) && attempt < 10) {
 				Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
 				continue;

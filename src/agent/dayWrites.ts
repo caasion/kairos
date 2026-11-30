@@ -428,7 +428,7 @@ export function writeEntitySection(content: string, path: string, kind: EntityKi
 		const inner = lines.slice(start + 1, end).filter((l) => l.trim() !== "");
 		if (mode === "replace") {
 			if (inner.length && !(inner[0]!.trim().startsWith(OPENING) && inner[inner.length - 1]!.trim() === ENDING)) {
-				refuse(`${JSON.stringify(section)} in ${path} holds text outside Claude's markers, which is his; append instead, or leave it`);
+				refuse(`${JSON.stringify(section)} in ${path} holds text outside the AI markers, which is the user's own; append instead, or leave it`);
 			}
 			lines.splice(start + 1, stop - (start + 1), ...block, "");
 			did = "replaced";

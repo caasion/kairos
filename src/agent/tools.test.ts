@@ -6,7 +6,7 @@ import * as os from "node:os";
 import * as nodePath from "node:path";
 import { callTool, type Options } from "./tools";
 
-// A throwaway vault set up the way BunOS is: Kairos's folders, a "## 📆 Schedule"
+// A throwaway vault set up the way a real vault might be: Kairos's folders, a "## 📆 Schedule"
 // heading, and daily notes named "YYYY-MM-DD ddd" in their own folder from a template.
 let vault: string;
 const K = "Kairos";
@@ -306,7 +306,7 @@ describe("projects", () => {
 		const text = get(`${K}/Projects/Alpha.md`);
 		expect(text).toMatch(/He said this, in his own words\.\n\n%% 🤖 Written by Claude Opus 5\.5 · \d{4}-\d{2}-\d{2} \d{2}:\d{2} %%\nParser half done\.\n%% 🤖 End of Claude's writing %%\n$/);
 		expect(text.startsWith(project("alpha").split("## Where")[0]!)).toBe(true);
-		expect(call("project_section", { name: "Alpha", section: "Where I stopped", text: "x", mode: "replace" }).result.refused).toMatch(/outside Claude's markers/);
+		expect(call("project_section", { name: "Alpha", section: "Where I stopped", text: "x", mode: "replace" }).result.refused).toMatch(/outside the AI markers/);
 		expect(call("project_section", { name: "Alpha", section: "Next", text: "- Ship it" }).ok).toBe(true);
 		expect(get(`${K}/Projects/Alpha.md`)).toMatch(/\n## Next\n- Ship it\n$/);
 	});

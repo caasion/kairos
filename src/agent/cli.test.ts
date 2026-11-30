@@ -5,7 +5,7 @@ import * as os from "node:os";
 import * as nodePath from "node:path";
 import { run } from "./cli";
 
-// A throwaway vault with Kairos's folders set the way BunOS sets them, so the
+// A throwaway vault with Kairos's folders set the way a real vault might have them, so the
 // settings lookup is exercised too.
 let vault: string;
 const K = "Kairos";

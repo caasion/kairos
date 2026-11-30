@@ -1,7 +1,7 @@
 // The Kairos tools an agent calls, as one table: each has a name, what it's
 // for, the JSON Schema of its arguments and a handler. The MCP server (mcp.ts)
 // lists and calls them, and `kairos-cli call <tool> '<json>'` runs one, so a
-// script (the filer) and a Claude session make exactly the same change.
+// script and a Claude session make exactly the same change.
 //
 // Reads return what Kairos would show. Writes compute every file change through
 // the rules in agentWrites.ts and dayWrites.ts, write them all or none, and
@@ -603,7 +603,7 @@ export const TOOLS: Tool[] = [
 		name: "project_status",
 		write: true,
 		description:
-			"Record a change in a project's (or domain's) state from a date on: paused (inactive), dropped (archived), back on (active), more or less time (intensity 0-5), or a new intention for this stretch. Omit status to keep the current one and change only intensity or intention. Only what he said: intensity, intention and why are his.",
+			"Record a change in a project's (or domain's) state from a date on: paused (inactive), dropped (archived), back on (active), more or less time (intensity 0-5), or a new intention for this stretch. Omit status to keep the current one and change only intensity or intention. Only what the user said: intensity, intention and why are theirs.",
 		inputSchema: schema(
 			{
 				name: S.project,
@@ -611,8 +611,8 @@ export const TOOLS: Tool[] = [
 				date: { ...S.date, description: "The day it took effect. Defaults to today." },
 				status: { type: "string", enum: ["active", "inactive", "archived"], description: "Defaults to the current status." },
 				intensity: { type: "integer", minimum: 0, maximum: 5 },
-				intention: { type: "string", description: "What he means to do with it over this stretch, in his words." },
-				why: { type: "string", description: "What moved it into this state, in his words." },
+				intention: { type: "string", description: "What the user means to do with it over this stretch, in their words." },
+				why: { type: "string", description: "What moved it into this state, in the user's words." },
 			},
 			["name"],
 		),
@@ -636,7 +636,7 @@ export const TOOLS: Tool[] = [
 	{
 		name: "project_status_edit",
 		write: true,
-		description: "Correct or remove a past status record, named by its date, when he says it was wrong. remove: true deletes it; otherwise give the fields to change (intensity null or intention/why \"\" clears).",
+		description: "Correct or remove a past status record, named by its date, when the user says it was wrong. remove: true deletes it; otherwise give the fields to change (intensity null or intention/why \"\" clears).",
 		inputSchema: schema(
 			{
 				name: S.project,
@@ -706,7 +706,7 @@ export const TOOLS: Tool[] = [
 		name: "project_section",
 		write: true,
 		description:
-			"Write a section of a project's notes, under its frontmatter: \"## section\", or \"### section\" under \"## under\" (made if missing), such as Where I stopped or Next. append adds after what is there; replace swaps it, and only ever replaces text that is all inside AI markers, since unmarked text is his. by wraps the text in the vault's AI-writing markers.",
+			"Write a section of a project's notes, under its frontmatter: \"## section\", or \"### section\" under \"## under\" (made if missing), such as Where I stopped or Next. append adds after what is there; replace swaps it, and only ever replaces text that is all inside AI markers, since unmarked text is the user's own. by wraps the text in AI-writing markers (an Obsidian comment pair naming the writer).",
 		inputSchema: schema(
 			{
 				name: S.project,

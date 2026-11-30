@@ -21,9 +21,9 @@ declare const KAIROS_VERSION: string;
 
 // What every session is told about working Kairos, before it calls anything.
 // The longer version is AGENTS.md, "Writing Kairos files (for agents)".
-const INSTRUCTIONS = `Kairos is Isaac's plan: days of time blocks with tasks under them, projects with a status history, and a backlog of intentions without a day. These tools read and change it through Kairos's own parser, so every edit is one Kairos reads as it would have written it.
+const INSTRUCTIONS = `Kairos is the user's plan: days of time blocks with tasks under them, projects with a status history, and a backlog of intentions without a day. These tools read and change it through Kairos's own parser, so every edit is one Kairos reads as it would have written it.
 
-Work it the way he does. Read before writing: a write names a task, block or backlog entry by the exact \`line\` or \`block\` a read returned. Before adding a task, read the backlog: most work already has an entry, and backlog_schedule moves it into the day. Time belongs to blocks and work to tasks: "I did X" is task_set; "it was really 2 to 4" is block_move; what happened in that time is block_note. Deferring is task_move with to_date, never a second copy. A project's status, intensity, intention and why change only when he said so, in his words; leave intensity out unless he gave one.
+Work it the way they do. Read before writing: a write names a task, block or backlog entry by the exact \`line\` or \`block\` a read returned. Before adding a task, read the backlog: most work already has an entry, and backlog_schedule moves it into the day. Time belongs to blocks and work to tasks: "I did X" is task_set; "it was really 2 to 4" is block_move; what happened in that time is block_note. Deferring is task_move with to_date, never a second copy. A project's status, intensity, intention and why change only when they said so, in their words; leave intensity out unless they gave one.
 
 Writes refuse rather than guess, with a sentence saying why; don't work around a refusal by editing the file. Each write returns a receipt (what changed, a short diff, a commit) and can be put back with undo. dry_run shows a change without making it.`;
 
