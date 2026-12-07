@@ -35,6 +35,7 @@ export default defineConfig(
 		'dist',
 		'demo-vault',
 		'esbuild.config.mjs',
+		'esbuild.cli.mjs',
 		'scripts',
 		'stylelint.config.mjs',
 		'version-bump.mjs',
@@ -129,5 +130,16 @@ export default defineConfig(
 		// Unit tests run in plain Node (no `window`), driven by vitest fake timers.
 		files: ['**/*.test.ts'],
 		rules: { 'obsidianmd/prefer-window-timers': 'off' },
+	},
+	{
+		// The agent CLI is a Node script bundled on its own (esbuild.cli.mjs),
+		// never loaded by Obsidian, so Node's modules are what it is for, and it
+		// reads a vault's settings from disk where no `Vault#configDir` exists.
+		files: ['src/agent/**/*.ts'],
+		languageOptions: { globals: { ...globals.node } },
+		rules: {
+			'obsidianmd/no-nodejs-modules': 'off',
+			'obsidianmd/hardcoded-config-path': 'off',
+		},
 	},
 );

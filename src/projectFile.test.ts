@@ -760,6 +760,14 @@ describe("replaceFrontmatter", () => {
 		expect(next).toContain("# Alpha");
 		expect(next).toContain("body");
 	});
+	it("keeps the body's spacing exactly, however many times it runs", () => {
+		const file = "---\nold: 1\n---\n\n# Alpha\n\nbody\n";
+		const fence = "---\nnew: 2\n---\n";
+		const once = replaceFrontmatter(file, fence);
+		expect(once).toBe("---\nnew: 2\n---\n\n# Alpha\n\nbody\n");
+		expect(replaceFrontmatter(once, fence)).toBe(once);
+		expect(replaceFrontmatter("---\nold: 1\n---\n# Tight\n", fence)).toBe("---\nnew: 2\n---\n# Tight\n");
+	});
 	it("prepends a fence when the file has none", () => {
 		const next = replaceFrontmatter("# Just a note\n", "---\nnew: 2\n---\n");
 		expect(next.startsWith("---\nnew: 2\n---\n")).toBe(true);
