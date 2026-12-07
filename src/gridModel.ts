@@ -188,6 +188,7 @@ export function buildRows(snap: GridSnapshot, asOf: ISODate): GridRow[] {
 	const rows: GridRow[] = [];
 
 	const projectColor = (p: Project): string | undefined => {
+		if (p.color) return p.color;
 		if (!p.domain) return undefined;
 		for (const d of snap.domains.values()) {
 			if (d.id === p.domain) return d.color || undefined;
@@ -257,13 +258,14 @@ export function buildRows(snap: GridSnapshot, asOf: ISODate): GridRow[] {
 		});
 
 		for (const p of children) {
+			const color = p.color || domainColor;
 			rows.push({
 				kind: "project",
 				key: `project:${p.name}`,
 				name: p.name,
-				...(domainColor ? { color: domainColor } : {}),
+				...(color ? { color } : {}),
 				depth: 1,
-				info: rowLabelInfo(p, false, domainColor, asOf),
+				info: rowLabelInfo(p, false, color, asOf),
 			});
 		}
 	}

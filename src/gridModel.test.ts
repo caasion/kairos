@@ -143,6 +143,20 @@ describe("buildRows", () => {
 		]);
 	});
 
+	it("draws a project row in its own color, and its domain's row in the domain's", () => {
+		const s = snap(
+			[
+				project({ name: "Alpha", domain: "d-health", color: "#3a7bd5" }),
+				project({ id: "p-beta", name: "Beta", domain: "d-health", source: { path: "Projects/Beta.md", line: 0 } }),
+				project({ id: "p-solo", name: "Solo", color: "#00aa00", source: { path: "Projects/Solo.md", line: 0 } }),
+			],
+			[domain()],
+			[],
+		);
+		const color = Object.fromEntries(entityRows(s).map((r) => [r.name, r.color]));
+		expect(color).toEqual({ Solo: "#00aa00", Health: "#e58334", Alpha: "#3a7bd5", Beta: "#e58334" });
+	});
+
 	it("always ends with an Unassigned row, even with no unowned task", () => {
 		const withNone = snap([], [], [task({})]);
 		expect(buildRows(withNone, AS_OF).at(-1)?.kind).toBe("unassigned");

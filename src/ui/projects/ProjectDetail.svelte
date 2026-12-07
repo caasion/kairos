@@ -2,8 +2,8 @@
 	// The right-hand pane of the Projects & domains view: everything about the
 	// selected project or domain. The name at the top is edited in place, with
 	// the description as a line under it. Below, Obsidian's own settings rows
-	// (a `setting-group`) hold its domain and Grid rollup (projects) or color
-	// (domains) and its status, one click each. Then the status history.
+	// (a `setting-group`) hold its domain, Grid rollup and color (projects) or
+	// color (domains) and its status, one click each. Then the status history.
 	//
 	// The history is its own component (StatusHistory). Every write goes
 	// through projectActions; the view re-resolves the entity from the live
@@ -13,6 +13,7 @@
 	import type { KairosIndex } from "../../index";
 	import {
 		setDomainColor,
+		setProjectOwnColor,
 		setDomainDescription,
 		setProjectDescription,
 		setProjectDomain,
@@ -21,6 +22,7 @@
 	import { todayISO } from "../../dayNote";
 	import { effectiveStatus } from "../../projectFile";
 	import IconButton from "../components/IconButton.svelte";
+	import ColorSwatch from "../components/ColorSwatch.svelte";
 	import SegmentedControl from "../components/SegmentedControl.svelte";
 	import Tag from "../components/Tag.svelte";
 	import { icon } from "../actions/icon";
@@ -76,9 +78,9 @@
 	const status = $derived(effectiveStatus(entity.history, todayISO()));
 	const project = $derived(isDomain ? null : (entity as Project));
 	const domain = $derived(isDomain ? (entity as Domain) : null);
-	const color = $derived(
-		domain?.color || domains.find((d) => d.id === project?.domain)?.color || undefined,
-	);
+	const parentDomain = $derived(domains.find((d) => d.id === project?.domain));
+	// A project's own color wins over its domain's.
+	const color = $derived(domain?.color || project?.color || parentDomain?.color || undefined);
 
 	// The name and description write when they lose focus or on Enter, not on
 	// every key. Escape puts back what's stored.
@@ -218,6 +220,39 @@
 							</div>
 						</div>
 					{/if}
+				{/if}
+				{#if project}
+					<div class="setting-item">
+						<div class="setting-item-info">
+							<div class="setting-item-name">Color</div>
+							<div class="setting-item-description">
+								{#if project.color}
+									Its own, in place of {parentDomain ? `${parentDomain.name}'s` : "none"}.
+								{:else if parentDomain}
+									Takes {parentDomain.name}'s. Pick one to give it its own.
+								{:else}
+									Pick one to mark it in every view.
+								{/if}
+							</div>
+						</div>
+						<div class="setting-item-control">
+							{#if project.color && !readonly}
+								<IconButton
+									label={parentDomain ? `Use ${parentDomain.name}'s color` : "Clear color"}
+									icon="rotate-ccw"
+									onclick={() => setProjectOwnColor(index, project, "")}
+								/>
+							{/if}
+							<ColorSwatch
+								size="m"
+								value={project.color ?? ""}
+								fallback={parentDomain?.color}
+								label="Project color"
+								disabled={readonly}
+								onPick={(c: string) => setProjectOwnColor(index, project, c)}
+							/>
+						</div>
+					</div>
 				{:else if domain}
 					<div class="setting-item">
 						<div class="setting-item-info">
@@ -225,12 +260,18 @@
 							<div class="setting-item-description">Marks the domain and its projects in every view.</div>
 						</div>
 						<div class="setting-item-control">
-							<input
-								class="pd-swatch"
-								type="color"
-								aria-label="Domain color"
-								value={domain.color || "#888888"}
-								onchange={(e) => setDomainColor(index, domain, e.currentTarget.value)}
+							{#if domain.color}
+								<IconButton
+									label="Clear color"
+									icon="rotate-ccw"
+									onclick={() => setDomainColor(index, domain, "")}
+								/>
+							{/if}
+							<ColorSwatch
+								size="m"
+								value={domain.color}
+								label="Domain color"
+								onPick={(c: string) => setDomainColor(index, domain, c)}
 							/>
 						</div>
 					</div>
@@ -253,26 +294,6 @@
 	/* The colour as a small round swatch. A bare colour input grew to the
 	   control's full width on a phone, a bar across the pane; the selector
 	   outranks Obsidian's mobile rule for inputs in a setting's control. */
-	.setting-item-control > input.pd-swatch {
-		appearance: none;
-		min-width: 0;
-		flex: none;
-		width: 28px;
-		height: 28px;
-		padding: 0;
-		border: none;
-		border-radius: 50%;
-		background: none;
-		cursor: pointer;
-		overflow: hidden;
-	}
-	.pd-swatch::-webkit-color-swatch-wrapper {
-		padding: 0;
-	}
-	.pd-swatch::-webkit-color-swatch {
-		border: 1px solid var(--background-modifier-border);
-		border-radius: 50%;
-	}
 	.kairos-detail {
 		display: flex;
 		flex-direction: column;

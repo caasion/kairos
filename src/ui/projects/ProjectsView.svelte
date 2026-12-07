@@ -37,6 +37,8 @@
 		setDomainStatus,
 		setProjectDescription,
 		setProjectStatus,
+		setDomainColor,
+		setProjectOwnColor,
 	} from "../../projectActions";
 	import { todayISO } from "../../dayNote";
 	import { effectiveStatus } from "../../projectFile";
@@ -48,6 +50,7 @@
 	import Tag from "../components/Tag.svelte";
 	import AssocGroup from "../components/AssocGroup.svelte";
 	import IconButton from "../components/IconButton.svelte";
+	import ColorSwatch from "../components/ColorSwatch.svelte";
 	import { intoViewHeader } from "../actions/viewHeader";
 
 	interface Props {
@@ -267,6 +270,12 @@
 
 	// The domain a project is rolled up onto in the Grid (#11), by name — or
 	// undefined when it keeps its own row (flag off, or no domain to roll into).
+	/** The color a project takes when it has none of its own: its domain's. */
+	function domainColorOf(project: Project): string | undefined {
+		if (!project.domain) return undefined;
+		return feed.domains.find((d) => d.id === project.domain)?.color || undefined;
+	}
+
 	function rollupDomainName(project: Project): string | undefined {
 		if (!project.rollup || !project.domain) return undefined;
 		return feed.domains.find((d) => d.id === project.domain)?.name;
@@ -337,6 +346,16 @@
 		// toggle (#11) — shared with the Grid's row-label menu so both match.
 		addChangeDomainItem(menu, index, project, feed.domains);
 		addRollupItem(menu, index, project);
+		// Back to its domain's color; the swatch on the row picks a new one.
+		if (project.color) {
+			const parent = feed.domains.find((d) => d.id === project.domain);
+			menu.addItem((item) =>
+				item
+					.setTitle(parent ? `Use ${parent.name}'s color` : "Clear color")
+					.setIcon("rotate-ccw")
+					.onClick(() => setProjectOwnColor(index, project, "")),
+			);
+		}
 		menu.addSeparator();
 		// The toggle target mirrors toggleStatus: an active project drops to the
 		// last non-active state it held (inactive by default), else back to active.
@@ -585,6 +604,11 @@
 					{/if}
 				{/snippet}
 				{#snippet actions()}
+					<ColorSwatch
+						value={row.domain.color}
+						label="Domain color"
+						onPick={(c: string) => setDomainColor(index, row.domain, c)}
+					/>
 					<IconButton label="View this domain's backlog" icon="inbox" onclick={() => backlogForDomain(row)} />
 					<IconButton label="More actions" icon="more-horizontal" onclick={(e: MouseEvent) => openDomainMenu(row.domain, e)} />
 				{/snippet}
@@ -666,7 +690,8 @@
 		onclick={(e) => { e.stopPropagation(); if (!isEditing(project)) select(project, false); }}
 		oncontextmenu={(e) => { if (!disabled) openProjectMenu(project, e); }}
 	>
-		<span class="project-bullet"></span>
+		<!-- Filled in the project's own color when it has one. -->
+		<span class="project-bullet" class:own={!!project.color} style:--bullet={project.color}></span>
 
 		{#if isEditing(project)}
 			<!-- svelte-ignore a11y_autofocus -->
@@ -717,6 +742,17 @@
 		     domain, change status, delete — live in the context menu (right-click
 		     the row, or the ⋯ button). All inert while the domain is inactive. -->
 		<div class="row-actions">
+			<!-- Its own color; a ring in its domain's until it has one. -->
+			<span class="swatch-slot" class:quiet={!project.color}>
+				<ColorSwatch
+					value={project.color ?? ""}
+					fallback={domainColorOf(project)}
+					label="Project color"
+					{disabled}
+					onPick={(c: string) => setProjectOwnColor(index, project, c)}
+				/>
+			</span>
+
 			<!-- Backlog -->
 			<button class="icon-btn" title="View this project's backlog" {disabled}
 				onclick={(e) => { e.stopPropagation(); backlogForProject(project); }} aria-label="View backlog">
@@ -892,6 +928,21 @@
 		background: var(--text-faint);
 		flex-shrink: 0;
 		margin: 0 3px 0 6px;
+	}
+	/* A project without its own color shows its swatch (a ring in its domain's
+	   color) only while pointed at or selected, so the list isn't a column of
+	   rings repeating the domain bar. One with its own color always shows it. */
+	.swatch-slot {
+		display: flex;
+	}
+	.project-row:not(:hover, .is-selected) .swatch-slot.quiet {
+		visibility: hidden;
+	}
+	.project-bullet.own {
+		width: 7px;
+		height: 7px;
+		margin: 0 2px 0 5px;
+		background: var(--bullet);
 	}
 	.project-name {
 		font-size: 13px;

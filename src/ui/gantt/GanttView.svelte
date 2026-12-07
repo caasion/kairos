@@ -166,14 +166,16 @@
 				info: rowLabelInfo(domain, true, color, today),
 			});
 			for (const p of projects) {
+				// Its own color if it has one, otherwise its domain's.
+				const own = p.color || color;
 				out.push({
 					key: p.source.path,
 					entity: p,
 					isDomain: false,
 					label: p.name,
 					indent: true,
-					color: domain.color, // inherit domain hue
-					info: rowLabelInfo(p, false, color, today),
+					color: own ?? "",
+					info: rowLabelInfo(p, false, own, today),
 				});
 			}
 		}
@@ -184,8 +186,8 @@
 				isDomain: false,
 				label: p.name,
 				indent: false,
-				color: "",
-				info: rowLabelInfo(p, false, undefined, today),
+				color: p.color ?? "",
+				info: rowLabelInfo(p, false, p.color, today),
 			});
 		}
 		return out;

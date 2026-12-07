@@ -29,6 +29,7 @@ import {
 	setDomain,
 	setOrder,
 	setRollup,
+	setProjectColor,
 } from "./projectFile";
 import type { Domain, Project, StatusRecord } from "./types";
 
@@ -1061,5 +1062,53 @@ describe("projectStatusOn", () => {
 			"inactive",
 			"active",
 		]);
+	});
+});
+
+// ─── a project's own color ─────────────────────────────────────
+
+describe("project color", () => {
+	const withColor = PROJECT.replace("domain_id: track-8a062c99\n", 'domain_id: track-8a062c99\ncolor: "#3a7bd5"\n');
+
+	it("reads as absent when the file doesn't carry it", () => {
+		expect(proj().color).toBeUndefined();
+	});
+
+	it("parses `color`", () => {
+		expect(parseProject(withColor, "Projects/Alpha.md")!.color).toBe("#3a7bd5");
+	});
+
+	it("reads an empty color as absent, so it takes its domain's", () => {
+		const file = PROJECT.replace("domain_id: track-8a062c99\n", 'domain_id: track-8a062c99\ncolor: ""\n');
+		expect(parseProject(file, "Projects/Alpha.md")!.color).toBeUndefined();
+	});
+
+	it("round-trips through serialize → parse", () => {
+		const original = parseProject(withColor, "Projects/Alpha.md")!;
+		const fm = serializeProjectFrontmatter(original);
+		expect(fm).toContain("color:");
+		const reparsed = parseProject(fm, "Projects/Alpha.md")!;
+		expect(reparsed.color).toBe("#3a7bd5");
+		expect(reparsed.history).toEqual(original.history);
+	});
+
+	it("never writes a color key into a file that didn't have one", () => {
+		expect(serializeProjectFrontmatter(proj())).not.toContain("color");
+	});
+
+	it("setProjectColor sets it, and clearing deletes the key", () => {
+		const on = setProjectColor(proj(), " #ff0000 ");
+		expect(on.color).toBe("#ff0000");
+		const off = setProjectColor(on, "");
+		expect("color" in off).toBe(false);
+		expect(serializeProjectFrontmatter(off)).not.toContain("color");
+		// Pure: the input is never mutated.
+		expect(on.color).toBe("#ff0000");
+	});
+
+	it("survives an unrelated edit", () => {
+		const p = parseProject(withColor, "Projects/Alpha.md")!;
+		const edited = appendStatus(setDescription(p, "weekly shop"), "2026-09-01", "inactive");
+		expect(parseProject(serializeProjectFrontmatter(edited), "Projects/Alpha.md")!.color).toBe("#3a7bd5");
 	});
 });

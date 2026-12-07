@@ -75,15 +75,16 @@ export function resolveAssociation(
 		};
 	}
 
-	// Project tag: display the project's name, but take color from its domain.
+	// Project tag: display the project's name; its own color if it has one,
+	// otherwise its domain's.
 	const project = findByNameOrAlias(projects, assoc.id);
 	if (!project) return { displayName: assoc.id, resolved: false };
 
 	// A project stores its domain by id (`domain_id`), not by name, so match on
 	// id here rather than reusing the name/alias lookup.
-	const color = project.domain
-		? findDomainById(domains, project.domain)?.color
-		: undefined;
+	const color =
+		project.color ||
+		(project.domain ? findDomainById(domains, project.domain)?.color : undefined);
 
 	return {
 		displayName: project.name,
