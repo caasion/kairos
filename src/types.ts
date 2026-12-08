@@ -137,8 +137,9 @@ interface Project {
   // Absent means false; only meaningful when `domain` is set. Kept optional so a
   // project that never had the flag never grows a `rollup: false` key.
   rollup?: boolean;
-  // `color:` in frontmatter: the project's own color, used in place of its
-  // domain's wherever the project is drawn. Absent means it takes its domain's;
+  // `color:` in frontmatter: the project's own color. Only the Projects &
+  // domains view draws it; the Grid, Week, Day, Timeline and Backlog keep the
+  // domain's color (Isaac, 2026-12-07). Absent means it takes its domain's;
   // kept optional so a project that never had one never grows a `color: ""` key.
   color?: string;
   history: StatusRecord[];

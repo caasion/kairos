@@ -165,7 +165,7 @@ Open **Projects & domains** from the hourglass menu.
 - **Or create one as you go:** in any association picker, type a new name and select **Create project** or **Create domain**.
 - **Rename:** select the name. Kairos keeps the old name as an alias, so old notes still point to it.
 - **Open the note:** Ctrl/Cmd+click the name. Add whatever you like below the frontmatter.
-- **Color:** select the round swatch on a row, or the one under **Color** in the details pane. A project takes its domain's color (a ring) until you give it its own (a filled dot); to go back, select **Use <domain>'s color** beside the swatch or in the right-click menu.
+- **Color:** select the round swatch on a row, or the one under **Color** in the details pane. A project takes its domain's color (a ring) until you give it its own (a filled dot). A project's own color shows only in this view; the Grid, Week, Day and Timeline keep its domain's. To go back, select **Use <domain>'s color** beside the swatch or in the right-click menu.
 - **Domain order:** select **Reorder domains**.
 - **More:** right-click, or select **⋯**, for **Change domain**, **Set inactive**, **Archive**, **Status history…**, and **Delete**.
 - **Filter:** the **Active**, **Inactive** and **Archived** buttons in the header.

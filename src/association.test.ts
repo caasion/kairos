@@ -76,16 +76,10 @@ describe("resolveAssociation — projects", () => {
 		expect(r.color).toBe("#e58334");
 	});
 
-	it("uses the project's own color over its domain's", () => {
+	it("ignores a project's own color: only the Projects view draws it", () => {
 		const p = project({ domain: "track-health", color: "#3a7bd5" });
 		const r = resolveAssociation(proj("Alpha"), projects(p), domains(domain()));
-		expect(r.color).toBe("#3a7bd5");
-	});
-
-	it("uses a project's own color when it has no domain", () => {
-		const p = project({ color: "#3a7bd5" });
-		const r = resolveAssociation(proj("Alpha"), projects(p), domains());
-		expect(r.color).toBe("#3a7bd5");
+		expect(r.color).toBe("#e58334");
 	});
 
 	it("matches a project by alias, displays canonical name", () => {

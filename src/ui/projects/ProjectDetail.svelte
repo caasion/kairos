@@ -227,11 +227,11 @@
 							<div class="setting-item-name">Color</div>
 							<div class="setting-item-description">
 								{#if project.color}
-									Its own, in place of {parentDomain ? `${parentDomain.name}'s` : "none"}.
+									Its own, shown in this view. The other views use {parentDomain ? `${parentDomain.name}'s` : "none"}.
 								{:else if parentDomain}
-									Takes {parentDomain.name}'s. Pick one to give it its own.
+									Takes {parentDomain.name}'s. Pick one to give it its own in this view.
 								{:else}
-									Pick one to mark it in every view.
+									Pick one to mark it in this view.
 								{/if}
 							</div>
 						</div>
