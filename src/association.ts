@@ -76,6 +76,8 @@ export function resolveAssociation(
 	}
 
 	// Project tag: display the project's name, but take color from its domain.
+	// A project's own `color` is deliberately not used here: only the Projects
+	// & domains view draws it (Isaac, 2026-12-07).
 	const project = findByNameOrAlias(projects, assoc.id);
 	if (!project) return { displayName: assoc.id, resolved: false };
 

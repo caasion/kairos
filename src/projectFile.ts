@@ -418,6 +418,7 @@ export function parseProject(content: string, path: string): Project | null {
 	const { records: history, anomalies } = parseStatusWithAnomalies(fm.status);
 	const source: SourceRef = { path, line: 0 };
 	const domain = asString(fm.domain_id);
+	const color = asString(fm.color)?.trim();
 
 	return {
 		id: asString(fm.id) ?? "",
@@ -427,6 +428,8 @@ export function parseProject(content: string, path: string): Project | null {
 		...(domain ? { domain } : {}),
 		// Only a literal YAML `true` counts; anything else reads as absent.
 		...(fm.rollup === true ? { rollup: true } : {}),
+		// An empty or missing color means "take the domain's".
+		...(color ? { color } : {}),
 		history,
 		...(anomalies.length > 0 ? { anomalies } : {}),
 		archived: deriveArchived(history),
@@ -525,6 +528,9 @@ export function serializeProjectFrontmatter(project: Project): string {
 		// Written only when on: clearing the flag deletes the key rather than
 		// leaving `rollup: false` in a file that never had it.
 		...(project.rollup ? { rollup: true } : {}),
+		// Likewise written only when set: clearing it goes back to the domain's
+		// color and deletes the key.
+		...(project.color ? { color: project.color } : {}),
 		status: statusMap(project.history, project.anomalies),
 	};
 	return fence(fm);
@@ -894,6 +900,17 @@ export function setDescription<T extends Project | Domain>(
 /** Set a domain's color (any CSS color string; "" clears it). */
 export function setColor(domain: Domain, color: string): Domain {
 	return { ...domain, color: color.trim() };
+}
+
+/**
+ * Set a project's own color (any CSS color string). "" clears it, so the
+ * project takes its domain's color again and the key leaves the file.
+ */
+export function setProjectColor(project: Project, color: string): Project {
+	const next = color.trim();
+	if (next) return { ...project, color: next };
+	const { color: _drop, ...rest } = project;
+	return rest;
 }
 
 /** Set a domain's sort order among domains (the page's row order). */

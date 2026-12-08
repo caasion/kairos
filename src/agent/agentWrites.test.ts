@@ -311,6 +311,12 @@ describe("editInfo", () => {
 		expect(c.summary).toBe('Alpha: description "a small thing", alias + Al');
 	});
 
+	it("keeps a project's own color through an edit", () => {
+		const colored = ALPHA.replace("domain_id: null\n", 'domain_id: null\ncolor: "#3a7bd5"\n');
+		const c = editInfo(colored, P, "project", { description: "x" }, known());
+		expect(parseProject(c.after, P)!.color).toBe("#3a7bd5");
+	});
+
 	it("points a project at a domain by alias, and clears it", () => {
 		const c = editInfo(ALPHA, P, "project", { domain: "Living" }, known());
 		expect(parseProject(c.after, P)!.domain).toBe("d1");

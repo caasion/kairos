@@ -20,6 +20,7 @@ import {
 	renameWithAlias,
 	replaceHistory,
 	setColor,
+	setProjectColor,
 	setDescription,
 	setDomain,
 	setOrder,
@@ -172,6 +173,16 @@ export function setDomainColor(
 	color: string,
 ): void {
 	index.applyDomainEdit(setColor(domain, color));
+}
+
+/** Set a project's own color; "" clears it back to its domain's. */
+export function setProjectOwnColor(
+	index: KairosIndex,
+	project: Project,
+	color: string,
+): void {
+	if ((project.color ?? "") === color.trim()) return;
+	index.applyProjectEdit(setProjectColor(project, color));
 }
 
 export function setDomainOrder(
