@@ -106,13 +106,56 @@ export function retimeBlocks(
 
 // ─── block field edits ─────────────────────────────────────────
 
-/** Rename a block. The title is the block line's text. */
+// A block or task line's trailing "(…)" is its note (`metadata`), written
+// after the association, so a title or task text the user types that ends in
+// parentheses would read back shorter, with a note nobody sees. On screen the
+// text is shown and edited with its note on the end, as typed; these convert.
+
+const TRAILING_NOTE = /\s*\(([^)]*)\)\s*$/;
+
+/** A block's title as the user sees and types it: its note in parentheses on the end. */
+export function blockTitleText(block: Pick<Block, "title" | "metadata">): string {
+  return block.metadata ? `${block.title} (${block.metadata})` : block.title;
+}
+
+/** Typed title text split the way the parser reads it back: title and trailing note. */
+export function splitBlockTitleText(text: string): { title: string; metadata?: string } {
+  const trimmed = text.trim();
+  const m = TRAILING_NOTE.exec(trimmed);
+  if (!m) return { title: trimmed };
+  const title = trimmed.slice(0, m.index).trimEnd();
+  const metadata = (m[1] ?? "").trim();
+  // Text that is nothing but "(…)" stays the title: the parser keeps it whole.
+  if (title.length === 0) return { title: trimmed };
+  return metadata ? { title, metadata } : { title };
+}
+
+/** A task's text as the user sees and types it: its note in parentheses on the end. */
+export function taskText(task: Pick<Task, "text" | "metadata">): string {
+  return blockTitleText({ title: task.text, ...(task.metadata ? { metadata: task.metadata } : {}) });
+}
+
+/** Typed task text split the way the parser reads it back: text and trailing note. */
+export function splitTaskText(typed: string): { text: string; metadata?: string } {
+  const { title, metadata } = splitBlockTitleText(typed);
+  return metadata ? { text: title, metadata } : { text: title };
+}
+
+/**
+ * Rename a block from the text the user typed, which may end in its "(…)"
+ * note (see `blockTitleText`).
+ */
 export function setBlockTitle(
   blocks: Block[],
   target: Block,
-  title: string,
+  text: string,
 ): Block[] {
-  return blocks.map((b) => (isOwner(b, target) ? { ...b, title } : b));
+  const { title, metadata } = splitBlockTitleText(text);
+  return blocks.map((b) => {
+    if (!isOwner(b, target)) return b;
+    const { metadata: _old, ...rest } = b;
+    return metadata ? { ...rest, title, metadata } : { ...rest, title };
+  });
 }
 
 // ─── task operations ───────────────────────────────────────────
@@ -169,14 +212,21 @@ export function setTaskStatus(
   return patchTask(blocks, owner, target, (t) => ({ ...t, status }));
 }
 
-/** Replace a task's description text. */
+/**
+ * Replace a task's text with what the user typed, which may end in its "(…)"
+ * note (see `taskText`).
+ */
 export function setTaskText(
   blocks: Block[],
   owner: Block,
   target: Task,
-  text: string,
+  typed: string,
 ): Block[] {
-  return patchTask(blocks, owner, target, (t) => ({ ...t, text }));
+  const { text, metadata } = splitTaskText(typed);
+  return patchTask(blocks, owner, target, (t) => {
+    const { metadata: _old, ...rest } = t;
+    return metadata ? { ...rest, text, metadata } : { ...rest, text };
+  });
 }
 
 /** Remove a task from its block's `tasks`. */

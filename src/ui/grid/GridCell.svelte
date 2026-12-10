@@ -24,6 +24,7 @@
 	import type { Resolver } from "../../index";
 	import { isUnscheduledBlock, sourceKey, type BlockGroup } from "../../gridModel";
 	import { formatClock } from "../../parser";
+	import { blockTitleText } from "../../writer";
 	import type { Highlight } from "../../viewLinks";
 	import Task_ from "../task/Task.svelte";
 	import { requestRepeat, requestRepeatBlock } from "../../routines/repeat";
@@ -205,7 +206,7 @@
 	}
 
 	function headerLabel(block: Block): string {
-		return block.time ? `${formatClock(block.time.start)} ${block.title}` : block.title;
+		return block.time ? `${formatClock(block.time.start)} ${blockTitleText(block)}` : blockTitleText(block);
 	}
 
 	// A header removed while the pointer is on it (its last task dropped
@@ -266,7 +267,8 @@
 	function beginRename(e: MouseEvent, group: BlockGroup) {
 		// Ctrl/Cmd+click is "open in Day view" (the header's own handler).
 		if (e.ctrlKey || e.metaKey || !onSetBlockTitle) return;
-		titleDraft = group.block.title;
+		// With its "(…)" note on the end, as the user typed it.
+		titleDraft = blockTitleText(group.block);
 		renaming = group.key;
 		queueMicrotask(() => titleInputEl?.focus());
 	}
@@ -274,7 +276,7 @@
 		if (renaming === null) return;
 		renaming = null;
 		const next = titleDraft.trim();
-		if (next.length > 0 && next !== block.title) onSetBlockTitle?.(block, next);
+		if (next.length > 0 && next !== blockTitleText(block)) onSetBlockTitle?.(block, next);
 	}
 	function onRenameKeydown(e: KeyboardEvent, block: Block) {
 		if (e.key === "Enter") {
@@ -474,7 +476,7 @@
 								role="textbox"
 								tabindex="0"
 								onclick={(e) => beginRename(e, group)}
-							>{block.title}</span>
+							>{blockTitleText(block)}</span>
 						</span>
 					{/if}
 				</div>

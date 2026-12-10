@@ -11,6 +11,10 @@ import {
 	retimeBlock,
 	deleteTask,
 	setBlockTitle,
+	blockTitleText,
+	splitBlockTitleText,
+	splitTaskText,
+	taskText,
 	setTaskStatus,
 	setTaskText,
 	unnestTask,
@@ -729,5 +733,76 @@ describe("notes when a task leaves or joins a block", () => {
 		expect(section(next).split("\n- 09:00")[0]).toBe(
 			"- 07:00 - 08:00 Gym\n\t- felt tired\n\t- [x] Stretch\n\t- done by eight\n\t- [ ] Warm up",
 		);
+	});
+});
+
+describe("setBlockTitle with a trailing note", () => {
+	const make = (metadata?: string) =>
+		({ title: "Old", ...(metadata ? { metadata } : {}), tasks: [], notes: [], source: { path: "d.md", line: 1 } }) as unknown as Block;
+
+	it("splits the typed note off into the block's note", () => {
+		const b = make();
+		const [out] = setBlockTitle([b], b, "Meeting (Sam)");
+		expect(out).toMatchObject({ title: "Meeting", metadata: "Sam" });
+	});
+
+	it("drops the old note when the typed text has none", () => {
+		const b = make("Sam");
+		const [out] = setBlockTitle([b], b, "Meeting");
+		expect(out!.title).toBe("Meeting");
+		expect(out!.metadata).toBeUndefined();
+	});
+});
+
+describe("block title text with a trailing note", () => {
+	it("shows the note on the end of the title", () => {
+		expect(blockTitleText({ title: "Meeting", metadata: "Sam" })).toBe("Meeting (Sam)");
+		expect(blockTitleText({ title: "Meeting" })).toBe("Meeting");
+	});
+
+	it("splits typed text the way the parser reads the line back", () => {
+		expect(splitBlockTitleText("Meeting (Sam)")).toEqual({ title: "Meeting", metadata: "Sam" });
+		expect(splitBlockTitleText("Call (Mom) today")).toEqual({ title: "Call (Mom) today" });
+		expect(splitBlockTitleText("A (b) (c)")).toEqual({ title: "A (b)", metadata: "c" });
+		expect(splitBlockTitleText("(solo)")).toEqual({ title: "(solo)" });
+	});
+
+	it("round-trips what was typed through the file, with an association", () => {
+		for (const typed of ["Meeting (Sam)", "A (b) (c)", "Call (Mom) today", "Plain"]) {
+			const parts = splitBlockTitleText(typed);
+			const md = serialize([
+				{ ...parts, time: { start: 540, end: 600 }, assoc: { kind: "project", id: "Work" }, tasks: [], notes: [], source: { path: "d.md", line: 1 } } as unknown as Block,
+			]);
+			const [back] = parseSchedule(md, "d.md");
+			expect(blockTitleText(back!)).toBe(typed);
+		}
+	});
+});
+
+describe("task text with a trailing note", () => {
+	it("shows the note on the end of the text", () => {
+		expect(taskText({ text: "Call", metadata: "Mom" })).toBe("Call (Mom)");
+		expect(taskText({ text: "Call" })).toBe("Call");
+	});
+
+	it("splits typed text the way the parser reads the line back", () => {
+		expect(splitTaskText("Fix it (#74)")).toEqual({ text: "Fix it", metadata: "#74" });
+		expect(splitTaskText("Call (Mom) today")).toEqual({ text: "Call (Mom) today" });
+	});
+
+	it("setTaskText splits the note off, and drops an old one the text no longer has", () => {
+		const md = "## Schedule\n\n- 09:00 - 10:00 Work [Proj]\n\t- [ ] Old (note)\n";
+		const blocks = parseSchedule(md, "d.md");
+		const owner = blocks[0]!;
+		const task = owner.tasks[0]!;
+		expect(task).toMatchObject({ text: "Old", metadata: "note" });
+
+		const typed = setTaskText(blocks, owner, task, "Fix it (#74)");
+		const back = parseSchedule(serialize(typed), "d.md")[0]!.tasks[0]!;
+		expect(taskText(back)).toBe("Fix it (#74)");
+
+		const plain = setTaskText(blocks, owner, task, "Fix it");
+		expect(plain[0]!.tasks[0]!.metadata).toBeUndefined();
+		expect(parseSchedule(serialize(plain), "d.md")[0]!.tasks[0]!.text).toBe("Fix it");
 	});
 });

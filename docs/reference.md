@@ -35,6 +35,8 @@ Kairos reads the section of your daily note under `## Schedule` (you can change 
 - `[D:Domain name]` associates it with a domain.
 - `(text)` is a free tag of your own, like `(p1)` or `(assignment 5)`.
 
+Kairos shows the tag at the end of the block's title or the task's text, and you edit it there. Typing `Call (Mom)` writes `Call [Project] (Mom)`: whatever ends in parentheses is the tag, so it goes after the association.
+
 A task without an association belongs to its block's project or domain. When Kairos moves it out of that block, it writes the association onto the task so the line stays true.
 
 **Older lines.** A timed line with a checkbox (`- [x] 13:00 - 14:00 Gym`) reads as a block holding a task of the same name, and is rewritten in the two-line form above. An untimed line with a checkbox at the top level (`- [ ] Call mom`) reads as a task in Unscheduled.

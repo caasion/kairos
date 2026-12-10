@@ -24,6 +24,8 @@
 		nestTaskUnderBlock,
 		notesWithAdded,
 		notesWithText,
+		splitBlockTitleText,
+		splitTaskText,
 		setTaskStatus,
 		addTaskToUnscheduled,
 	} from "../../writer";
@@ -616,7 +618,11 @@
 		if (!real) return;
 		const t = realTask(real, task);
 		if (!t) return;
-		t.text = text;
+		// The typed text may end in the task's "(…)" note; split it back off.
+		const parts = splitTaskText(text);
+		t.text = parts.text;
+		if (parts.metadata) t.metadata = parts.metadata;
+		else delete t.metadata;
 		void writeToDisk();
 	}
 
@@ -632,7 +638,11 @@
 	function handleSetBlockTitle(block: Block, title: string) {
 		const real = ownerFor(block);
 		if (!real) return;
-		real.title = title;
+		// The typed text may end in the block's "(…)" note; split it back off.
+		const parts = splitBlockTitleText(title);
+		real.title = parts.title;
+		if (parts.metadata) real.metadata = parts.metadata;
+		else delete real.metadata;
 		void writeToDisk();
 	}
 

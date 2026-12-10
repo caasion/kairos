@@ -9,6 +9,7 @@
     TimeRange,
   } from "../../types";
   import { formatTimeRange, parseTimeRangeText } from "../../parser";
+  import { blockTitleText } from "../../writer";
   import {
     blockLit,
     hoverBlockTarget,
@@ -326,13 +327,15 @@
 
   // ── Title editing (single click, in place) ──────────────────────
 
+  // The title with its "(…)" note on the end, as the user typed it.
+  const shownTitle = $derived(blockTitleText(block));
   let editingTitle = $state(false);
   let titleDraft = $state("");
   let titleInputEl = $state<HTMLInputElement>();
 
   function beginTitleEdit() {
     if (editingTitle) return;
-    titleDraft = block.title;
+    titleDraft = shownTitle;
     editingTitle = true;
     queueMicrotask(() => titleInputEl?.focus());
   }
@@ -341,7 +344,7 @@
     if (!editingTitle) return;
     editingTitle = false;
     const next = titleDraft.trim();
-    if (next.length > 0 && next !== block.title) onSetBlockTitle(block, next);
+    if (next.length > 0 && next !== shownTitle) onSetBlockTitle(block, next);
   }
 
   function onTitleKeydown(event: KeyboardEvent) {
@@ -790,8 +793,8 @@
           tabindex="0"
           onpointerdown={keepPressForTouch}
           onclick={beginTitleEdit}
-          use:peek={{ text: block.title }}
-        >{block.title}</span>
+          use:peek={{ text: shownTitle }}
+        >{shownTitle}</span>
       {/if}
       {#if compactLayout && hiddenCount > 0}
         {@render moreButton("pill")}

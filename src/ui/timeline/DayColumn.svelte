@@ -14,7 +14,7 @@
 		TaskStatus,
 		TimeRange,
 	} from "../../types";
-	import { addTaskToUnscheduled, deleteBlock, deleteBlocks, makeBlock, nestTaskUnderBlock, notesWithAdded, notesWithText } from "../../writer";
+	import { addTaskToUnscheduled, deleteBlock, deleteBlocks, makeBlock, nestTaskUnderBlock, notesWithAdded, notesWithText, splitBlockTitleText, splitTaskText } from "../../writer";
 	import { moveTaskToBacklog } from "../../backlogActions";
 	import { formatTimeRange } from "../../parser";
 	import { daySignature, type KairosIndex, type Resolver } from "../../index";
@@ -238,7 +238,11 @@
 		if (!real) return;
 		const t = realTask(real, task);
 		if (!t) return;
-		t.text = text;
+		// The typed text may end in the task's "(…)" note; split it back off.
+		const parts = splitTaskText(text);
+		t.text = parts.text;
+		if (parts.metadata) t.metadata = parts.metadata;
+		else delete t.metadata;
 		writeToDisk();
 	}
 
@@ -252,7 +256,11 @@
 	function handleSetBlockTitle(block: Block, title: string) {
 		const real = ownerFor(block);
 		if (!real) return;
-		real.title = title;
+		// The typed text may end in the block's "(…)" note; split it back off.
+		const parts = splitBlockTitleText(title);
+		real.title = parts.title;
+		if (parts.metadata) real.metadata = parts.metadata;
+		else delete real.metadata;
 		writeToDisk();
 	}
 

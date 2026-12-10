@@ -5,6 +5,8 @@ import {
 	addRoutine,
 	draftOf,
 	removeRoutine,
+	renamedDraft,
+	routineName,
 	updateRoutine,
 	type RoutineDraft,
 } from "./routinesWriter";
@@ -322,5 +324,42 @@ describe("scheduleInNewBlock", () => {
 		// The other rule's routine is untouched.
 		expect(next).toContain("- [ ] Brunch prep");
 		expect(parseRoutines(next).problems).toEqual([]);
+	});
+});
+
+describe("renaming a routine with a trailing note", () => {
+	const md = `## Daily
+- 07:30 - 08:00 Morning [Health] (am)
+	- [ ] Stretch (5 min)
+- 12:00 - 12:30 Lunch
+`;
+
+	it("shows the note on the end of the name", () => {
+		expect(routineName(find(md, "Morning"))).toBe("Morning (am)");
+		expect(routineName(find(md, "Stretch"))).toBe("Stretch (5 min)");
+		expect(routineName(find(md, "Lunch"))).toBe("Lunch");
+	});
+
+	it("keeps a block title typed with parentheses as typed", () => {
+		const lunch = find(md, "Lunch");
+		const after = updateRoutine(md, lunch, renamedDraft(lunch, "Lunch (with Sam)")!);
+		expect(routineName(find(after, "Lunch"))).toBe("Lunch (with Sam)");
+	});
+
+	it("changes or drops an existing note, and keeps the association", () => {
+		const morning = find(md, "Morning");
+		const after = updateRoutine(md, morning, renamedDraft(morning, "Morning")!);
+		const back = find(after, "Morning");
+		expect(routineName(back)).toBe("Morning");
+		expect(back.kind === "block" && back.assoc?.id).toBe("Health");
+
+		const stretch = find(md, "Stretch");
+		const after2 = updateRoutine(md, stretch, renamedDraft(stretch, "Stretch (10 min)")!);
+		expect(routineName(find(after2, "Stretch"))).toBe("Stretch (10 min)");
+	});
+
+	it("changes nothing when the name as shown is typed again", () => {
+		expect(renamedDraft(find(md, "Morning"), "Morning (am)")).toBeUndefined();
+		expect(renamedDraft(find(md, "Stretch"), "  Stretch (5 min) ")).toBeUndefined();
 	});
 });

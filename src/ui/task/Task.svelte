@@ -17,6 +17,7 @@
 	import type { Snippet } from "svelte";
 	import type { Association, Task, TaskStatus } from "../../types";
 	import type { Highlight } from "../../viewLinks";
+	import { taskText } from "../../writer";
 	import type { ResolvedAssociation } from "../../association";
 	import { tooltip } from "../actions/tooltip";
 	import TaskCheckbox from "./TaskCheckbox.svelte";
@@ -181,9 +182,12 @@
 
 	// ── Inline description editing (single click, in ItemText) ──
 
+	// The text with its "(…)" note on the end, as the user typed it.
+	const shownText = $derived(taskText(task));
+
 	function commitText(text: string) {
 		const next = text.trim();
-		if (next.length > 0 && next !== task.text) onSetText(task, next);
+		if (next.length > 0 && next !== shownText) onSetText(task, next);
 	}
 
 	// ── Actions (hover bar + context menu) ───────────────────────────
@@ -404,7 +408,7 @@
 	meta={showAssocLine || meta ? metaLine : undefined}
 >
 	<ItemText
-		text={task.text}
+		text={shownText}
 		{lines}
 		mark={done || cancelled ? "struck" : half ? "half" : undefined}
 		onCommit={commitText}

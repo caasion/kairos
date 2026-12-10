@@ -41,6 +41,8 @@
 		addRoutine,
 		draftOf,
 		removeRoutine,
+		renamedDraft,
+		routineName,
 		scheduleInNewBlock,
 		updateRoutine,
 		type RoutineDraft,
@@ -114,15 +116,11 @@
 
 	// ── Field edits ──
 
-	function nameOf(r: Routine): string {
-		return r.kind === "block" ? r.title : r.text;
-	}
-
 	function setName(r: Routine, value: string) {
-		const name = singleLine(value).trim();
-		if (name === "" || name === nameOf(r)) return;
-		const draft = draftOf(r);
-		void update(r, draft.kind === "block" ? { ...draft, title: name } : { ...draft, text: name });
+		// Rows and headers show the "(…)" note on the end of the name, so what
+		// was typed may end in it; `renamedDraft` splits it back off.
+		const draft = renamedDraft(r, singleLine(value));
+		if (draft) void update(r, draft);
 	}
 
 	function setTime(r: Routine, value: string) {
@@ -156,7 +154,7 @@
 	function changeRule(r: Routine) {
 		new RuleModal(app, {
 			title: "Change when it repeats",
-			description: `“${nameOf(r)}” repeats ${ruleSentence(r.rule)}.`,
+			description: `“${routineName(r)}” repeats ${ruleSentence(r.rule)}.`,
 			initial: r.rule,
 			confirm: "Save",
 			onConfirm: (rule) => {
@@ -192,6 +190,8 @@
 			text: t.text,
 			status: " ",
 			...(t.assoc ? { assoc: t.assoc } : {}),
+			// The row shows the note on the end of the text, as it was typed.
+			...(t.metadata ? { metadata: t.metadata } : {}),
 		};
 	}
 
@@ -389,7 +389,7 @@
 								{@const ba = b.assoc ? resolve(b.assoc) : undefined}
 								<RoutineGroupHeader
 									kind="block"
-									title={b.title}
+									title={routineName(b)}
 									start={formatClock(b.time.start)}
 									timeText={timeText(b)}
 									assocLabel={b.assoc ? ba?.displayName || b.assoc.id : undefined}

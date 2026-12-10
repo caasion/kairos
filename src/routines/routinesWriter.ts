@@ -25,6 +25,7 @@
 import type { Association, Block, Task, TimeRange } from "../types";
 import { serializeBlock, serializeTask } from "../serializer";
 import { stripMetadata } from "../parser";
+import { blockTitleText, splitBlockTitleText, splitTaskText, taskText } from "../writer";
 import {
 	HEADING,
 	LIST_ITEM,
@@ -66,6 +67,30 @@ export class RoutinesConflict extends Error {
 		super("Routines file changed since it was read");
 		this.name = "RoutinesConflict";
 	}
+}
+
+/**
+ * A routine's name as the Routines view shows it: a block's title or a task's
+ * text, with its "(…)" note on the end, as the user typed it.
+ */
+export function routineName(r: Routine): string {
+	return r.kind === "block" ? blockTitleText(r) : taskText(r);
+}
+
+/**
+ * The draft that renames a routine to what the user typed, which may end in
+ * its "(…)" note; `undefined` when nothing would change.
+ */
+export function renamedDraft(r: Routine, typed: string): RoutineDraft | undefined {
+	const name = typed.trim();
+	if (name === "" || name === routineName(r)) return undefined;
+	const { metadata: _old, ...draft } = draftOf(r);
+	if (draft.kind === "block") {
+		const parts = splitBlockTitleText(name);
+		return { ...draft, title: parts.title, ...(parts.metadata ? { metadata: parts.metadata } : {}) };
+	}
+	const parts = splitTaskText(name);
+	return { ...draft, text: parts.text, ...(parts.metadata ? { metadata: parts.metadata } : {}) };
 }
 
 /** The draft that reproduces a parsed routine. */
