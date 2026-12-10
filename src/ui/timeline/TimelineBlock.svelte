@@ -293,6 +293,12 @@
   // A short block can't show its task chips; collapse to a compact look.
   const compact = $derived(height < 44);
 
+  // The resize edges sit over the block's own top and bottom. On a short block
+  // two full-size edges would cover its title, so a press there would resize
+  // it instead of editing the title. Each edge takes at most a quarter of the
+  // block (9px at most, 3px at least), so the middle stays the title's.
+  const edgeHeight = $derived(Math.min(9, Math.max(3, Math.floor(height / 4))));
+
   // The title, time and association take a mouse press for themselves, so a
   // click edits or opens them instead of starting a move. A touch press goes on
   // to the block: it selects it, and a move there waits for a hold
@@ -646,7 +652,7 @@
   style:--kairos-link-color={accentColor}
   data-block-line={block.source.line}
   bind:this={blockEl}
-  style={`top: ${top}px; ${expanded ? `min-height: ${height}px;` : `height: ${height}px;`} left: calc(${leftPct}% + 2px); width: calc(${widthPct}% - 4px);`}
+  style={`top: ${top}px; ${expanded ? `min-height: ${height}px;` : `height: ${height}px;`} left: calc(${leftPct}% + 2px); width: calc(${widthPct}% - 4px); --tl-edge-height: ${edgeHeight}px;`}
   onpointerdown={(e) => start("move", e)}
   oncontextmenu={openContextMenu}
   onclickcapture={(e) => {
@@ -1083,7 +1089,7 @@
     position: absolute;
     left: 0;
     right: 0;
-    height: 9px;
+    height: var(--tl-edge-height, 9px);
     cursor: ns-resize;
     z-index: 6;
     touch-action: none;
@@ -1179,6 +1185,9 @@
     border-radius: 2px;
     background: var(--interactive-accent);
     opacity: 0.5;
+    /* Only a mark: on a short block it reaches past the edge, and it mustn't
+       widen the edge's hit area over the title. */
+    pointer-events: none;
   }
 
   .tl-resize-top::after {
